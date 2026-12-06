@@ -1,150 +1,18 @@
-import { formatDate } from "../components/DashboardPrimitives";
-import { getSpeakerColor, getSpeakerInitials } from "../components/Icons";
-import { getSlideQuickNotes, type Bookmark, type Lecture, type Slide } from "../data";
-
-export type ExportMode = "both" | "raw" | "polished";
-
-export type LectureExportOptions = {
-  mode?: ExportMode;
-  bookmarks?: Bookmark[];
-};
-
-function formatSlideHeading(item: Slide): string {
-  const title = (item.title || "").trim();
-  if (!title || /^slide\s+\d+$/i.test(title)) {
-    return `Slide ${item.number}`;
-  }
-  return `Slide ${item.number}: ${title}`;
-}
-
-function cleanExportPolishedHtml(html: string): string {
-  return (html || "")
-    .replace(
-      /<(?:h[1-6]|p)[^>]*>\s*(?:&lt;|<)\s*(?:short\s+topic\s+title|topic\s+title)\s*(?:&gt;|>)\s*<\/(?:h[1-6]|p)>/gi,
-      "",
-    )
-    .replace(/\\text\{([^}]*)\}/g, "$1")
-    .replace(/\\frac\{([^}]*)\}\{([^}]*)\}/g, "($1) / ($2)")
-    .replace(/\\times/g, "×")
-    .replace(/\\\[\s*([\s\S]*?)\s*\\\]/g, "$1")
-    .replace(/\\\(\s*([\s\S]*?)\s*\\\)/g, "$1")
-    .trim();
-}
-
-function htmlToMarkdown(html: string) {
-  return html
-    .replace(/<h3[^>]*>(.*?)<\/h3>/gi, "### $1\n\n")
-    .replace(/<strong[^>]*>(.*?)<\/strong>/gi, "**$1**")
-    .replace(/<em[^>]*>(.*?)<\/em>/gi, "*$1*")
-    .replace(/<li[^>]*>(.*?)<\/li>/gi, "- $1\n")
-    .replace(/<\/(p|ul|ol|aside|div)>/gi, "\n\n")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
-export function isPlaceholderPolished(html: string) {
-  const plain = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-  if (!plain) return true;
-  return /Click\s+Re-polish with Local AI\s+to organize into structured notes/i.test(plain);
-}
-
-function modeSuffix(mode: ExportMode): string {
-  if (mode === "raw") return " - Raw Transcript";
-  if (mode === "polished") return " - AI Polished";
-  return "";
-}
-
-function getSlideBookmarks(lectureId: string, slideId: string, bookmarks?: Bookmark[]): Bookmark[] {
-  if (!bookmarks || bookmarks.length === 0) return [];
-  return bookmarks.filter((b) => b.lectureId === lectureId && b.slideId === slideId);
-}
-
-export function downloadLectureMarkdown(lecture: Lecture, options: LectureExportOptions = {}) {
-  const mode: ExportMode = options.mode || "both";
-  const includePolished = mode === "both" || mode === "polished";
-  const includeRaw = mode === "both" || mode === "raw";
-
-  const mdBody = lecture.slides
-    .map((item) => {
-      const slideBookmarks = getSlideBookmarks(lecture.id, item.id, options.bookmarks);
-      const isBookmarked = slideBookmarks.length > 0;
-      const heading = formatSlideHeading(item);
-      const bookmarkBadge = isBookmarked ? " ★ Bookmarked" : "";
-      const sections = [`## ${heading}${bookmarkBadge} (${item.time})`];
-
-      if (item.imageDataUrl) {
-        sections.push(`![${heading}](${item.imageDataUrl})`);
-      }
-
-      if (isBookmarked) {
-        const bmLines = slideBookmarks
-          .map((b) => `- ★ **Bookmarked (${b.timestamp})**${b.note ? `: ${b.note}` : ""}`)
-          .join("\n");
-        sections.push(bmLines);
-      }
-
-      const cleanedPolished = cleanExportPolishedHtml(item.polished);
-      const hasPolished = includePolished && !isPlaceholderPolished(cleanedPolished);
-      if (hasPolished) {
-        sections.push(`### AI Polished Summary & Key Points\n\n${htmlToMarkdown(cleanedPolished)}`);
-      }
-
-      const hasRaw = includeRaw && Boolean(item.transcript && item.transcript.length > 0);
-      if (hasRaw) {
-        const rawLines = item.transcript
-          .map((seg) => {
-            const spk =
-              seg.speaker && seg.speaker.trim() && seg.speaker !== "Speaker"
-                ? ` **${seg.speaker.trim()}**: `
-                : " ";
-            return `- (${seg.time})${spk}${seg.correctedText || seg.text}`;
-          })
-          .join("\n");
-        sections.push(`### Raw Transcript\n\n${rawLines}`);
-      }
-
-      const quickNotes = getSlideQuickNotes(item);
-      const personalText = item.personal ? htmlToMarkdown(item.personal) : "";
-      if (personalText || quickNotes.length > 0) {
-        const noteParts: string[] = [];
-        if (personalText) noteParts.push(personalText);
-        if (quickNotes.length > 0) {
-          noteParts.push(quickNotes.map((q) => `- (${q.time}) ${q.text}`).join("\n"));
-        }
-        sections.push(`### My Notes\n\n${noteParts.join("\n\n")}`);
-      }
-
-      if (!hasPolished && !hasRaw && !personalText && quickNotes.length === 0) {
-        sections.push("_No notes or captions recorded for this slide._");
-      }
-      return sections.join("\n\n");
-    })
-    .join("\n\n---\n\n");
-
-  const modeLabel =
-    mode === "raw"
-      ? "Raw Transcript"
-      : mode === "polished"
-        ? "AI Polished Notes"
-        : "AI Polished + Raw Transcript";
-  const content = `# ${lecture.title}\n${formatDate(lecture.date)} · ${modeLabel}\n\n${mdBody}\n`;
-  const slug = `${lecture.title}${modeSuffix(mode)}`
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/(^-|-$)/g, "");
-  const url = URL.createObjectURL(new Blob([content], { type: "text/markdown;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${slug || "jotdown-notes"}.md`;
-  link.click();
-  URL.revokeObjectURL(url);
-}
+import { getSpeakerColor, getSpeakerInitials } from "../../presentation/speakerAppearance";
+import {
+  cleanPolishedHtml as cleanExportPolishedHtml,
+  formatSlideHeading,
+  getSlideQuickNotes,
+  isPlaceholderPolished,
+  type ExportMode,
+  type Lecture,
+} from "../../core/domain/lecture";
+import {
+  exportModeSuffix as modeSuffix,
+  formatIsoDateLabel,
+  getSlideBookmarks,
+  type LectureExportOptions,
+} from "../../core/domain/exportDocument";
 
 export function printLecturePdf(lecture: Lecture, options: LectureExportOptions = {}) {
   const mode: ExportMode = options.mode || "both";
@@ -424,7 +292,7 @@ export function printLecturePdf(lecture: Lecture, options: LectureExportOptions 
 <body>
   <header>
     <h1>${escapeHtml(lecture.title)}</h1>
-    <div class="date">${escapeHtml(formatDate(lecture.date))} · ${escapeHtml(modeLabel)}</div>
+    <div class="date">${escapeHtml(formatIsoDateLabel(lecture.date))} · ${escapeHtml(modeLabel)}</div>
   </header>
   ${slidesHtml}
 </body>

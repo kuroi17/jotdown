@@ -282,22 +282,6 @@
   font-weight: 650;
   box-shadow: 0 8px 18px rgba(61, 39, 173, 0.28);
 }
-.nav-item span:nth-child(2) {
-  flex: 1;
-}
-.nav-count {
-  min-width: 21px;
-  height: 21px;
-  display: grid;
-  place-items: center;
-  border-radius: 20px;
-  font-size: 10px;
-  background: rgba(255, 255, 255, 0.13);
-  color: white;
-}
-.nav-item-active .nav-count {
-  background: rgba(255, 255, 255, 0.2);
-}
 .sidebar-workspace {
   display: flex;
   align-items: center;
@@ -1862,7 +1846,6 @@ select {
   margin-top: 17px;
 }
 
-/* My Library folder collection */
 .library-view-switch {
   width: fit-content;
   display: grid;

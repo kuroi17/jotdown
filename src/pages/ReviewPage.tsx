@@ -31,14 +31,9 @@ import {
   Sparkles,
   WandSparkles,
 } from "../components/Icons";
-import { defaultAppearance, type Appearance, type Bookmark as BookmarkType, type Lecture, type Slide } from "../data";
+import { defaultAppearance, type Appearance, type Bookmark as BookmarkType, type ExportMode, type Lecture, type LocalAiModelId, type Slide } from "../data";
 import { annotationReviewTarget, lectureAnnotations, type AnnotationKind, type HighlightSelection, type SavedAnnotation } from "../lectureAnnotations";
-import { getLectureAudioSlideIds, type LocalAiModelId } from "../db/jotdownDb";
-import {
-  downloadLectureMarkdown,
-  printLecturePdf,
-  type ExportMode,
-} from "./lectureExport";
+import { jotdownApp } from "../composition/container";
 import { AppearanceDrawer, EditableNote, StudyNotesEditor } from "./ReviewWidgets";
 import { SavedLectureAnnotations, type AnnotationMenuHandler } from "./ReviewAnnotations";
 import { ReviewTranscript, type RawTranscriptTarget } from "./ReviewTranscript";
@@ -186,7 +181,8 @@ export function ReviewPage({
 
   useEffect(() => {
     let active = true;
-    getLectureAudioSlideIds(lecture.id)
+    jotdownApp.library
+      .getAudioSlideIds(lecture.id)
       .then((ids) => {
         if (active) setAudioSlideIds(new Set(ids));
       })
@@ -300,13 +296,13 @@ export function ReviewPage({
 
   const handleExportMarkdown = (mode: ExportMode = exportMode) => {
     setExportOpen(false);
-    downloadLectureMarkdown(lecture, { mode, bookmarks });
+    jotdownApp.exporting.exportLectureMarkdown(lecture, { mode, bookmarks });
     toast({ tone: "success", message: "Exported lecture notes as Markdown (.md)." });
   };
 
   const handleExportPdf = (mode: ExportMode = exportMode) => {
     setExportOpen(false);
-    printLecturePdf(lecture, { mode, bookmarks });
+    jotdownApp.exporting.printLecturePdf(lecture, { mode, bookmarks });
   };
 
   const appearanceChanged = appearanceDraft !== null &&

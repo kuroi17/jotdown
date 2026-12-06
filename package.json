@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "format": "oxfmt",
-    "test": "node scripts/test-core.mjs",
+    "test": "node scripts/test-core.mjs && node scripts/test-hexagonal.mjs",
+    "test:hexagonal": "node scripts/test-hexagonal.mjs",
     "test:e2e": "node scripts/e2e-meet-workflow.mjs",
     "test:live": "node scripts/e2e-meet-workflow.mjs --live",
     "test:all": "npm run build && npm test && npm run test:e2e"

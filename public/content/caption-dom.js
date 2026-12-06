@@ -1,4 +1,3 @@
-// JotDown Content Module — Google Meet Caption DOM Helpers, Noise Filters, & Room Detection
 (function () {
   if (window.__JOTDOWN_CAPTION_DOM__) return;
 
@@ -48,7 +47,6 @@
           }
         });
       } catch {
-        // Ignore
       }
     };
     collect(document);
@@ -138,7 +136,6 @@
         }
       }
     } catch {
-      // Ignore
     }
     cacheSpeakerAvatar(speaker, null);
     return null;
@@ -175,7 +172,6 @@
         if (rawText.includes("turn on captions") || rawText.includes("translate speech")) {
           continue;
         }
-        // Require either a real caption block inside OR a caption region with non-empty content/height
         if (
           el.querySelector(".nMcdL, .TBMuR, .iOzk7, .ygicle, [data-speaker-id]") ||
           rawText.trim().length > 0 ||
@@ -415,7 +411,6 @@
       target.dispatchEvent(new PointerEvent("pointerup", { ...base, buttons: 0 }));
       target.dispatchEvent(new MouseEvent("mouseup", { ...base, buttons: 0 }));
     } catch {
-      // Fall back directly to native click
     }
     target.click?.();
   }
@@ -636,7 +631,6 @@
         }
       }
     } catch {
-      // Ignore
     }
     return false;
   }
@@ -677,7 +671,6 @@
         }
       }
     } catch {
-      // Ignore
     }
     return false;
   }

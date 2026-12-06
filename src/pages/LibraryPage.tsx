@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   Button,
   cx,
@@ -23,8 +23,9 @@ import {
   X,
 } from "../components/Icons";
 import type { Bookmark as BookmarkType, Lecture, LibraryFolder } from "../data";
-import { deleteLectureAudio } from "../db/jotdownDb";
-import { downloadLectureMarkdown, printLecturePdf } from "./lectureExport";
+import { jotdownApp } from "../composition/container";
+import type { LibraryChanges, LibraryCommand } from "../core/domain/libraryOrganization";
+import { lectureDeletionToast } from "../presentation/lectureDeletionToast";
 import {
   AddLecturesModal,
   FolderCard,
@@ -57,8 +58,7 @@ export function LibraryPage({
   activeCaptureId,
   onOpenLecture,
   onCapture,
-  onChange,
-  onFoldersChange,
+  onCommand,
   toast,
 }: {
   visible: boolean;
@@ -71,8 +71,7 @@ export function LibraryPage({
   activeCaptureId: string | null;
   onOpenLecture: (lectureId: string, slideId?: string, target?: ReviewTarget) => void;
   onCapture: () => void;
-  onChange: Dispatch<SetStateAction<Lecture[]>>;
-  onFoldersChange: (folders: LibraryFolder[]) => void;
+  onCommand: (command: LibraryCommand) => Promise<LibraryChanges | undefined>;
   toast: (toast: Toast) => void;
 }) {
   const [searchByFolder, setSearchByFolder] = useState(() => new Map<string | null, typeof defaultSearch>());
@@ -87,7 +86,6 @@ export function LibraryPage({
   const [lectureAction, setLectureAction] = useState<LectureAction | null>(null);
   const [renameLectureTarget, setRenameLectureTarget] = useState<Lecture | null>(null);
   const [deleteFolderTarget, setDeleteFolderTarget] = useState<LibraryFolder | null>(null);
-  const latestFolders = useRef(folders);
   const { query, sort } = searchByFolder.get(openFolderId) ?? defaultSearch;
 
   const updateSearch = (changes: Partial<typeof defaultSearch>) => {
@@ -101,10 +99,6 @@ export function LibraryPage({
     resultsScrollRef.current?.scrollTo(0, 0);
     updateSearch({ sort });
   };
-
-  useEffect(() => {
-    latestFolders.current = folders;
-  }, [folders]);
 
   useEffect(() => {
     setSelectedIds(null);
@@ -265,72 +259,43 @@ export function LibraryPage({
     setEditor("edit");
   };
 
-  const saveFolder = (folder: LibraryFolder) => {
-    if (!folder.name.trim()) return;
-    if (editor === "create") {
-      onFoldersChange([...folders, { ...folder, name: folder.name.trim() }]);
-      toast({ tone: "success", message: `“${folder.name.trim()}” created and saved locally.` });
-    } else {
-      onFoldersChange(
-        folders.map((item) =>
-          item.id === folder.id
-            ? {
-                ...folder,
-                name: folder.name.trim(),
-                updatedAt: new Date().toISOString().slice(0, 10),
-              }
-            : item,
-        ),
-      );
-      toast({ tone: "success", message: "Folder appearance updated." });
-    }
+  const saveFolder = async (folder: LibraryFolder) => {
+    const create = editor === "create";
+    const saved = await onCommand({ kind: "save-folder", folder, create });
+    if (!saved) return;
+    toast({ tone: "success", message: create ? `“${folder.name.trim()}” created and saved locally.` : "Folder appearance updated." });
     setEditor(null);
     setEditingFolder(null);
   };
 
-  const reorderFolder = (folder: LibraryFolder) => {
-    const list = [...orderedFolders];
-    const index = list.findIndex((item) => item.id === folder.id);
-    const nextIndex = index === list.length - 1 ? 0 : index + 1;
-    const [moved] = list.splice(index, 1);
-    list.splice(nextIndex, 0, moved);
-    onFoldersChange(list.map((item, order) => ({ ...item, order })));
+  const reorderFolder = async (folder: LibraryFolder) => {
+    const changes = await onCommand({ kind: "reorder-folder", folderId: folder.id });
+    if (!changes) return;
     toast({
       tone: "success",
-      message: `${folder.name} moved ${nextIndex === 0 ? "to the beginning" : "one position"}.`,
+      message: `${folder.name} moved ${changes.movedToBeginning ? "to the beginning" : "one position"}.`,
     });
   };
 
-  const confirmDeleteFolder = (folder: LibraryFolder) => {
-    const contents = folderLectures(folder.id);
-    const previousLectures = lectures;
-    onFoldersChange(folders.filter((item) => item.id !== folder.id));
-    if (contents.length) {
-      onChange(
-        lectures.map((lecture) =>
-          lecture.folderId === folder.id ? { ...lecture, folderId: null } : lecture,
-        ),
-      );
-    }
+  const confirmDeleteFolder = async (folder: LibraryFolder) => {
+    const changes = await onCommand({ kind: "delete-folder", folderId: folder.id });
+    if (!changes?.undo) return;
+    const { undo } = changes;
     if (openFolderId === folder.id) onFolderChange(null);
     toast({
       tone: "success",
-      message: contents.length
+      message: changes.lectures?.length
         ? "Folder deleted. Lectures returned to Recordings."
         : "Folder deleted.",
       action: "Undo",
-      onAction: () => {
-        onFoldersChange(folders);
-        onChange(previousLectures);
-      },
+      onAction: () => { void onCommand(undo); },
     });
   };
 
-  const saveRenameLecture = (lecture: Lecture, newTitle: string) => {
-    onChange(
-      lectures.map((item) => (item.id === lecture.id ? { ...item, title: newTitle.trim() } : item)),
-    );
-    toast({ tone: "success", message: "Lecture renamed." });
+  const saveRenameLecture = async (lecture: Lecture, newTitle: string) => {
+    if (await onCommand({ kind: "rename-lecture", lectureId: lecture.id, title: newTitle })) {
+      toast({ tone: "success", message: "Lecture renamed." });
+    }
   };
 
   const actionLectures = lectureAction
@@ -339,68 +304,48 @@ export function LibraryPage({
     : [];
   const actionIds = new Set(actionLectures.map(({ id }) => id));
 
-  const updateLectureFolder = (folderId: string | null, ids: ReadonlySet<string>, from?: string | null) => {
-    onChange((current) => current.map((lecture) =>
-      ids.has(lecture.id) && !lecture.deleted && (from === undefined || lecture.folderId === from)
-        ? { ...lecture, folderId }
-        : lecture,
-    ));
-  };
-
-  const moveLectures = (folderId: string | null, ids: ReadonlySet<string>) => {
+  const moveLectures = async (folderId: string | null, ids: ReadonlySet<string>) => {
     if (!ids.size) return;
-    updateLectureFolder(folderId, ids);
+    const changes = await onCommand({ kind: "move-lectures", folderId, lectureIds: [...ids] });
+    const count = changes?.lectures?.length ?? 0;
+    if (!count) return;
     const destination = folders.find((folder) => folder.id === folderId)?.name || "Recordings";
     toast({
       tone: "success",
-      message: ids.size === 1
+      message: count === 1
         ? `${openFolderId ? "Lecture" : "Recording"} moved to ${destination}.`
-        : `${ids.size} recordings moved to ${destination}.`,
+        : `${count} recordings moved to ${destination}.`,
     });
   };
 
-  const removeFromFolder = ({ id, folderId }: Lecture) => {
+  const removeFromFolder = async ({ id, folderId }: Lecture) => {
     if (!folderId) return;
-    const ids = new Set([id]);
-    updateLectureFolder(null, ids, folderId);
+    const changes = await onCommand({ kind: "move-lectures", lectureIds: [id], folderId: null, from: folderId });
+    if (!changes?.undo) return;
+    const { undo } = changes;
     setSelectedIds((current) => current?.filter((selectedId) => selectedId !== id) ?? null);
     toast({
       tone: "success",
       message: "Lecture removed from folder",
       action: "Undo",
-      onAction: () => {
-        if (!latestFolders.current.some((folder) => folder.id === folderId)) {
-          toast({ message: "The original folder is no longer available." });
-          return;
-        }
-        updateLectureFolder(folderId, ids, null);
-      },
+      onAction: () => { void onCommand(undo); },
     });
   };
 
-  const confirmDeleteLectures = () => {
-    for (const id of actionIds) void deleteLectureAudio(id);
-    onChange((current) => current.map((lecture) =>
-      actionIds.has(lecture.id) ? { ...lecture, deleted: true } : lecture,
-    ));
-    toast({
-      tone: "success",
-      message: actionIds.size === 1 ? "Lecture deleted." : `${actionIds.size} lectures deleted.`,
-      action: "Undo",
-      onAction: () =>
-        onChange((current) => current.map((lecture) =>
-          actionIds.has(lecture.id) ? { ...lecture, deleted: false } : lecture,
-        )),
-    });
+  const confirmDeleteLectures = async () => {
+    const changes = await onCommand({ kind: "delete-lectures", lectureIds: [...actionIds] });
+    if (!changes?.deletion) return;
+    const count = changes.lectures?.length ?? 0;
+    toast(lectureDeletionToast(count === 1 ? "Lecture deleted." : `${count} lectures deleted.`, changes.deletion, onCommand));
   };
 
   const exportLectureMarkdown = (lecture: Lecture) => {
-    downloadLectureMarkdown(lecture, { mode: "both", bookmarks });
+    jotdownApp.exporting.exportLectureMarkdown(lecture, { mode: "both", bookmarks });
     toast({ tone: "success", message: "Lecture exported as Markdown (.md)." });
   };
 
   const exportLecturePdf = (lecture: Lecture) => {
-    printLecturePdf(lecture, { mode: "both", bookmarks });
+    jotdownApp.exporting.printLecturePdf(lecture, { mode: "both", bookmarks });
   };
 
   const recordingActions = (lecture: Lecture, className?: string) => (
@@ -463,7 +408,7 @@ export function LibraryPage({
         folders={orderedFolders}
         onClose={closeLectureAction}
         onMove={(folderId) => {
-          moveLectures(folderId, actionIds);
+          void moveLectures(folderId, actionIds);
           closeLectureAction();
         }}
       />
@@ -563,7 +508,7 @@ export function LibraryPage({
               addLecturesRef.current?.focus();
             }}
             onMove={(ids) => {
-              moveLectures(currentFolder.id, ids);
+              void moveLectures(currentFolder.id, ids);
               if (query) changeQuery("");
               setAddingToFolder(null);
             }}

@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from 'vite'
+import { build, defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import fs from 'node:fs'
@@ -6,6 +6,31 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const projectRoot = fileURLToPath(new URL('.', import.meta.url))
+
+function bundleBackgroundCapture(): Plugin {
+  return {
+    name: 'jotdown-background-capture',
+    apply: 'build',
+    async writeBundle({ dir }) {
+      // The extension worker uses importScripts(), which needs a classic script.
+      await build({
+        configFile: false,
+        publicDir: false,
+        logLevel: 'warn',
+        build: {
+          outDir: path.join(dir ?? path.join(projectRoot, 'dist'), 'background'),
+          emptyOutDir: false,
+          lib: {
+            entry: path.join(projectRoot, 'src/composition/backgroundCapture.ts'),
+            name: 'JotDownLiveCapture',
+            formats: ['iife'],
+            fileName: () => 'live-capture.js',
+          },
+        },
+      })
+    },
+  }
+}
 
 function copyOnnxRuntimeAssets(): Plugin {
   const ortSrcDir = path.join(projectRoot, 'node_modules', 'onnxruntime-web', 'dist')
@@ -46,7 +71,7 @@ function copyOnnxRuntimeAssets(): Plugin {
 
 export default defineConfig({
   base: '/',
-  plugins: [react(), tailwindcss(), copyOnnxRuntimeAssets()],
+  plugins: [react(), tailwindcss(), copyOnnxRuntimeAssets(), bundleBackgroundCapture()],
   build: {
     rollupOptions: {
       preserveEntrySignatures: 'exports-only',

@@ -1,4 +1,4 @@
-import type { LocalAiModelId } from "../db/jotdownDb";
+import type { LocalAiModelId } from "../core/domain/lecture";
 
 export type PolishProgress = {
   stage: "loading" | "ready" | "generating";
@@ -132,7 +132,6 @@ export function prewarmLocalAiIfCached(modelId: LocalAiModelId): void {
     const w = getWorker(modelId);
     w.postMessage({ type: "PREWARM_MODEL", modelId });
   } catch {
-    // Ignore if worker unavailable
   }
 }
 

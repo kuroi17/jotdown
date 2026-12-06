@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Settings, Play, Pause, Mic, Volume2 } from "lucide-react";
+import { jotdownApp } from "../composition/container";
+import { isPlaceholderPolished } from "../core/domain/lecture";
 import type { Lecture, Slide } from "../data";
-import { getLectureAudioSlideIds, getSlideAudio, subscribeSync } from "../db/jotdownDb";
 import { timestampSeconds } from "../lectureAnnotations";
-import { isPlaceholderPolished } from "../pages/lectureExport";
 import { decodeSlideRecording, playSlideRecording } from "./listenAudio";
 import "./listen-mode.css";
 
@@ -124,11 +124,11 @@ export default function ListenMode({ lecture, slideId, onSlideChange }: {
   }, [synth]);
   useEffect(() => {
     let active = true;
-    const refresh = () => void getLectureAudioSlideIds(lecture.id).then(ids => {
+    const refresh = () => void jotdownApp.library.getAudioSlideIds(lecture.id).then(ids => {
       if (active) setAudioIds(ids);
     });
     refresh();
-    const unsubscribe = subscribeSync(reason => {
+    const unsubscribe = jotdownApp.library.subscribeSync(reason => {
       if (reason === "slide-audio-saved") {
         decoded.current = null;
         refresh();
@@ -255,7 +255,7 @@ export default function ListenMode({ lecture, slideId, onSlideChange }: {
       await context.resume();
       let clip = decoded.current;
       if (clip?.slideId !== cursor.slideId) {
-        const saved = await getSlideAudio(cursor.slideId);
+        const saved = await jotdownApp.library.getSlideRecording(cursor.slideId);
         if (!saved) throw new Error("Recording unavailable.");
         const buffer = await decodeSlideRecording(context, saved);
         if (recordingRequest.current !== request) return;

@@ -1,19 +1,9 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import type { LectureRequest } from "../core/domain/lectureSharing";
 import JotMascot from "./JotMascot";
 
 const statuses = ["Pending", "Approved", "Declined"] as const;
-type RequestStatus = typeof statuses[number];
-
-export type LectureRequest = {
-  id: string;
-  peerId: string;
-  peerName: string;
-  title: string;
-  sentAt: number;
-  status: RequestStatus;
-  reminded?: boolean;
-  lectureId?: string;
-};
+type RequestStatus = LectureRequest["status"];
 
 const pageSize = 5;
 const sentTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });

@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { polishSlideLocally } from "../ai/localPolisher";
-import { saveWhisperComparison, transcribeSlideAudioLocally } from "../ai/localWhisper";
+import { jotdownApp } from "../composition/container";
 import type { Toast } from "../components/feedback";
-import type { Lecture, Slide } from "../data";
-import { getLectureAudioSlideIds, saveSlidePolish, type LocalAiModelId } from "../db/jotdownDb";
-import { isPlaceholderPolished } from "./lectureExport";
+import {
+  getSlideRawTranscriptText,
+  isPlaceholderPolished,
+  type Lecture,
+  type LocalAiModelId,
+  type Slide,
+} from "../data";
 
 type Mode = "slide" | "lecture" | "whisper" | "auto";
 type Job = {
@@ -20,7 +23,7 @@ type Run = { job: Job; controller: AbortController; stopping: boolean };
 type Progress = { message: string; progress: number; stopping?: boolean };
 
 function rawText(slide: Slide) {
-  return slide.transcript.map((segment) => `(${segment.time}) ${segment.correctedText || segment.text}`).join("\n").trim();
+  return getSlideRawTranscriptText(slide);
 }
 
 export function useLecturePolishing(options: {
@@ -63,14 +66,10 @@ export function useLecturePolishing(options: {
 
     async function process() {
       if (!job.initialized) {
-        const audio = new Set(await getLectureAudioSlideIds(lectureId));
+        job.verify = await jotdownApp.audio.getSlidesPendingVerification(latest.current.lecture);
         signal.throwIfAborted();
-        const { slides } = latest.current.lecture;
-        job.verify = slides.filter((slide) => audio.has(slide.id) && !slide.whisperCompared &&
-          !slide.transcript.some((segment) => segment.source === "whisper-verified")).map(({ id }) => id);
         const queuedForVerification = new Set(job.verify);
-        job.polish = slides.filter((slide) => isPlaceholderPolished(slide.polished) &&
-          (queuedForVerification.has(slide.id) || rawText(slide))).map(({ id }) => id);
+        job.polish = jotdownApp.polish.getUnpolishedSlideIds(latest.current.lecture, queuedForVerification);
         job.initialized = true;
       }
 
@@ -85,10 +84,12 @@ export function useLecturePolishing(options: {
             ? `Auto-verifying Taglish audio (Slide ${target.number} · ${index + 1}/${verifyTotal})…`
             : `Preparing Whisper Base for Slide ${target.number}…`, automatic ? Math.round(index / verifyTotal * 100) : 4);
           try {
-            const result = await transcribeSlideAudioLocally(target.id, target.number,
-              (update) => report(update.message, update.progress), signal);
-            signal.throwIfAborted();
-            const transcript = await saveWhisperComparison(lectureId, target.id, result.text);
+            const { transcript } = await jotdownApp.audio.verifySlideAudio({
+              lectureId,
+              slide: target,
+              onProgress: (update) => report(update.message, update.progress),
+              signal,
+            });
             if (transcript) job.verified.set(target.id, transcript);
           } catch (error) {
             if (signal.aborted || !automatic) throw error;
@@ -116,18 +117,19 @@ export function useLecturePolishing(options: {
           ? `Auto-polishing Slide ${target.number} (${job.completed + 1}/${total})`
           : `Polishing Slide ${target.number} of ${latest.current.lecture.slides.length}`;
         report(job.mode === "slide" ? `Starting ${job.model}…` : `${label}…`, Math.round(job.completed / total * 100));
-        const result = await polishSlideLocally({
-          modelId: job.model,
-          slideNumber: target.number,
-          slideTitle: target.title,
+        const result = await jotdownApp.polish.polishAndPersistSlide({
+          lectureId,
           lectureTitle: latest.current.lecture.title,
-          rawTranscript: transcript,
-        }, (update) => {
-          if (job.mode === "slide" || update.stage === "loading") report(update.message, update.progress);
-          else report(`${label} (${update.device.toUpperCase()})…`, Math.max(10, Math.round((job.completed + 0.5) / total * 100)));
-        }, signal);
+          slide: target,
+          modelId: job.model,
+          rawTranscriptOverride: transcript,
+          onProgress: (update) => {
+            if (job.mode === "slide" || update.stage === "loading") report(update.message, update.progress);
+            else report(`${label} (${update.device.toUpperCase()})…`, Math.max(10, Math.round((job.completed + 0.5) / total * 100)));
+          },
+          signal,
+        });
         signal.throwIfAborted();
-        await saveSlidePolish(lectureId, target.id, result.html);
         job.polish.shift();
         job.completed++;
         if (active.current !== run) return;
