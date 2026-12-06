@@ -88,7 +88,7 @@ The steps below explain each part in more detail.
 
 A small JotDown bar appears in the Meet tab. You can drag it anywhere on the screen.
 
-https://github.com/user-attachments/assets/557021ce-4aa5-485f-b5a5-70be17b29391
+https://github.com/user-attachments/assets/a577d4ef-5c23-49aa-a2f6-c05b93b4abce
 
 | Button | What it does |
 |---|---|
@@ -137,7 +137,7 @@ Open it any time from the toolbar popup with the **Dashboard** button.
 
 **Share with a classmate (Shared Space):**
 
-https://github.com/user-attachments/assets/c2ab7882-e257-4035-8ac1-ac43797c0286
+https://github.com/user-attachments/assets/e276e97c-5386-4529-a0af-4614a83e7146
 
 First, pair with your classmate once using each other's pairing code (for example `JOT-5308`). Use **Pair another** to add more classmates.
 
