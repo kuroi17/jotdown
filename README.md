@@ -87,9 +87,9 @@ This installs all [dependencies](#6-dependencies) and creates the **`dist/`** fo
 
 ### Quick Start
 
-1. **Capture:** join your class on Google Meet, click the JotDown icon, add a lecture title, confirm permission, and click **Start Capture**.
-2. **Save & Review:** click **End Capture**, then **Save & Review**. The lecture opens in **My Library**.
-3. **Export:** open the lecture and choose **Export as Markdown** or **Export as PDF**.
+1. **Capture:** Join your class on Google Meet, open JotDown, enter a lecture title, confirm permission, and click **Start Capture**.
+2. **Save & Review:** Click **End Capture**, then **Save & Review**. JotDown saves the lecture in **My Library** and opens it in the review dashboard.
+3. **Export:** From the review dashboard, open **Export** and choose **Export as Markdown** or **Export as PDF**.
 
 The steps below explain each part in more detail.
 
@@ -138,7 +138,7 @@ You can also click the JotDown toolbar icon at any time to see the capture statu
    - **Discard Capture** — deletes this capture for good.
 3. The lecture opens in the dashboard, and the local AI starts polishing the notes automatically. (The first time, the AI model downloads — see [AI models](#ai-models-downloaded-by-the-extension-not-by-npm).)
 4. Look through each slide using the tabs:
-   - **Raw Transcript** — exactly what was said, with speaker names.
+   - **Raw Transcript** — The original Google Meet captions, with speaker names when available.
    - **AI Polished** — clean study notes. You can edit and format them.
    - **Notes & Bookmarks** — your quick notes and bookmarks for that slide.
    - **Listen Mode** — reads the notes or transcript aloud.
@@ -157,7 +157,9 @@ Open it any time from the toolbar popup with the **Dashboard** button.
 
 **Export a lecture:** open the lecture and choose **Export as Markdown** or **Export as PDF**.
 
-**Back up your data:** go to **Settings → Storage & Backup** and click **Create Backup**. This downloads a `jotdown-backup.json` file. To load it again, click **Restore Backup**. Restoring **replaces** everything currently in JotDown.
+**Back up your library:** Go to **Settings → Storage & Backup** and click **Create Backup**. The `jotdown-backup.json` file contains saved lectures, slide images, transcripts, notes, bookmarks, folders, and supported settings. To load it again, choose **Restore Backup**. Restoring replaces the library with the contents of the backup.
+
+> Back up your library before removing the extension. Recorded tab audio is stored separately in Chrome and is excluded from the JSON backup.
 
 > Your lectures are saved inside Chrome. If you remove the extension, they are deleted too — make a backup first.
 
@@ -167,12 +169,17 @@ Open it any time from the toolbar popup with the **Dashboard** button.
   <img width="640" height="360" alt="JotDown Shared Space" src="https://github.com/user-attachments/assets/04528b1c-7ee1-4449-8f2f-49b4b0dcb297">
 </p>
 
-First, pair with your classmate once using each other's pairing code (for example `JOT-5308`). Use **Pair another** to add more classmates.
+**To send a lecture with a passcode:**
 
-**To ask for a lecture:**
-1. Open **Shared Space → Request a Lecture**.
-2. Pick the classmate and the lecture, add a short message if you want, and click **Send request**.
-3. The request shows as **Pending** under **My Requests**.
+1. Open **Shared Space → Send a Lecture** and choose a saved lecture.
+2. Choose **Lecture + raw transcript only** or **Full lecture**.
+3. Click **Generate Passcode** and give the six-digit code to your classmate.
+4. Your classmate opens **Shared Space → Receive a Lecture**, enters the code, and clicks **Check passcode**.
+5. After reviewing what’s included, they click **Save to My Library**.
+
+Keep JotDown open on both devices until the transfer finishes.
+
+**For lecture requests**, pair with your classmate using their pairing code, such as `JOT-5308`. Use **Pair another** to connect with more classmates.
 
 **When a classmate asks you:**
 1. Open **Shared Space → Send a Lecture** and select their pending request.
@@ -188,7 +195,7 @@ The lecture is saved in the requester's **My Library** automatically, and the re
 | Feature | What it means for you |
 |---|---|
 | **Slide capture** | Detects slide changes and saves a new image when the slide settles. If nobody is presenting, it captures the meeting screen and splits the talk into 5-minute parts. |
-| **Transcript** | Uses Google Meet's live captions as the primary transcript source, including who is speaking. JotDown turns captions on for you and turns them back off when you finish. |
+| **Transcript** | Uses Google Meet’s live captions as the main transcript source. JotDown enables captions when needed and restores their previous setting when capture ends. |
 | **Whisper Audio Backup** | Optional Whisper audio backup uses audio from the Meet tab to check the transcript on your device. |
 | **Slide-linked notes** | Every slide is paired with what was said while it was on screen. |
 | **In-call bar** | Pause, **Bookmark**, add **Notes**, open **Live Preview**, and **End Capture** without leaving Meet. You can drag the bar anywhere. |
@@ -198,8 +205,7 @@ The lecture is saved in the requester's **My Library** automatically, and the re
 | **Export** | Save any lecture as **Markdown (.md)** or **PDF**. |
 | **Listen Mode** | Have your notes or transcript read aloud. |
 | **Shared Space** | Send selected lecture material to a paired classmate. |
-| **Storage & Backup** | Download all your data as a backup file and restore it later. |
-
+| **Storage & Backup** | Export or restore your lecture library and supported settings using a JSON file. Recorded tab audio is stored separately. |
 ---
 
 ## 4. Technology Stack
@@ -300,8 +306,8 @@ Each model is a few hundred MB, so the first download can take a few minutes. A 
 | `npm run dev` | Previews the dashboard at <http://localhost:8443>. |
 | `npm run preview` | Serves the built `dist/` folder at <http://localhost:8443>. |
 | `npm run format` | Formats the code with oxfmt. |
-| `npm test` | Runs 13 core tests in a few seconds (no browser needed). |
-| `npm run test:e2e` | Runs a full lecture capture in a real browser (about 25 seconds, no login). |
+| `npm test` | Runs the core and hexagonal architecture test suites in Node.js. Run `npm run build` first so the tests can check the extension files in `dist/`. |
+| `npm run test:e2e` | Tests the built extension in Chromium using a simulated Google Meet lecture. The simulation runs without a Google sign-in. |
 | `npm run test:live` | Runs the same check on a real Google Meet call (needs a Google sign-in). |
 | `npm run test:hexagonal` | Runs the architecture checks and use-case tests. |
 | `npm run test:e2e -- --library` | Checks folder changes, Undo, and backup restore in Chromium (run `npm run build` first). |
