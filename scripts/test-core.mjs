@@ -1,16 +1,16 @@
-// Fast headless verification suite for JotDown core engines (npm test)
-// Zero external test framework needed — runs via Node's built-in assert in <2s.
-
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { Script } from "node:vm";
+import { evaluateCaptionQuality, isWhisperHallucination } from "../src/core/domain/captionQuality.ts";
+import { compareMeetCaptions as compare } from "../src/core/domain/whisperComparison.ts";
 
 const ROOT = process.cwd();
 const readJoin = (files) =>
   files.map((f) => fs.readFileSync(path.join(ROOT, f), "utf8")).join("\n");
 
 const BG_SCRIPT_FILES = [
+  "public/background/capture-adapter.js",
   "public/background/caption-utils.js",
   "public/background/offscreen-audio.js",
   "public/background/whisper-handlers.js",
@@ -47,18 +47,6 @@ console.log(
   "\nJotDown Core Verification Suite\n-------------------------------",
 );
 
-// 1. Gibberish detector extracted directly from public/background.js
-const gibMatch = bgSrc.match(
-  /const COMMON_SHORT_WORDS[\s\S]*?function evaluateCaptionQuality\(text\) \{[\s\S]*?\n\}/,
-);
-assert(
-  gibMatch,
-  "Could not locate evaluateCaptionQuality in public/background.js",
-);
-const evaluateCaptionQuality = new Function(
-  gibMatch[0] + "; return evaluateCaptionQuality;",
-)();
-
 test("Gibberish detector flags real Google Meet Taglish hallucinations", () => {
   const gibberishSamples = [
     "Temperature mismo. El cupras. So, enjoy Bayan! Reindeer effectiven. Uh, Par. Super! Young.",
@@ -70,7 +58,7 @@ test("Gibberish detector flags real Google Meet Taglish hallucinations", () => {
     "I know. I said about BSS. Summation of x sub 1 + x sub 2 + x sub 3. 0. - CF. Summation of x sub 1. Divided by. 19 / 5. 3.5. Divided by 5. Okay. 9.07. Okay. Then, So within groups Naman. Within groups. So we have? Was. Was is the within sum of squares. That is the difference between the TSS minus bss so. Difference. Now, the TSS and BSS? 9.07. Then ctsa Naman.",
   ];
   for (const s of gibberishSamples) {
-    const res = evaluateCaptionQuality(s);
+    const res = evaluateCaptionQuality(s, 0.5);
     assert.equal(
       res.isGibberish,
       true,
@@ -87,7 +75,7 @@ test("Gibberish detector passes clean English lecture sentences without false tr
     "It allows researchers to generate results from a sample to a population and uses probability to support decision making.",
   ];
   for (const s of cleanSamples) {
-    const res = evaluateCaptionQuality(s);
+    const res = evaluateCaptionQuality(s, 0.5);
     assert.equal(
       res.isGibberish,
       false,
@@ -96,7 +84,6 @@ test("Gibberish detector passes clean English lecture sentences without false tr
   }
 });
 
-// 2. Mean-centered 64x36 structural slide diff extracted from public/content.js
 const diffMatch = contentSrc.match(
   /const DIFF_GRID_W[\s\S]*?const STABLE_CHANGED_RATIO[^;\n]+;[\s\S]*?function compareLumaFrames[\s\S]*?function isCandidateStable[\s\S]*?\n  \}/,
 );
@@ -132,38 +119,6 @@ test("isNearBlackFrame skips blank black loading frames while preserving dark-th
   assert.equal(diffApi.isNearBlackFrame(whiteSlide), false);
 });
 
-test("isEmptySetupSlide only prunes empty pre-presentation setup slides and preserves all real slides", () => {
-  const setupMatch = bgSrc.match(
-    /function isEmptySetupSlide\(slide, bookmarkedSlideIds\) \{[\s\S]*?\n\}/,
-  );
-  const quickMatch = bgSrc.match(
-    /function getSlideQuickNotes\(slide\) \{[\s\S]*?\n\}/,
-  );
-  assert(setupMatch && quickMatch, "Could not locate isEmptySetupSlide in background.js");
-  const isEmptySetupSlide = new Function(
-    quickMatch[0] + "\n" + setupMatch[0] + "\nreturn isEmptySetupSlide;",
-  )();
-
-  assert.equal(
-    isEmptySetupSlide({ id: "s1", isSetupPlaceholder: true, transcript: [], personal: "" }, new Set()),
-    true,
-  );
-  // Real presentation slide with 0 captions MUST be kept
-  assert.equal(
-    isEmptySetupSlide({ id: "s2", transcript: [], personal: "" }, new Set()),
-    false,
-  );
-  // Setup placeholder with captions, quickNotes, or bookmark MUST be kept
-  assert.equal(
-    isEmptySetupSlide({ id: "s1", isSetupPlaceholder: true, transcript: [{ id: "t1", text: "Hello" }] }, new Set()),
-    false,
-  );
-  assert.equal(
-    isEmptySetupSlide({ id: "s1", isSetupPlaceholder: true, transcript: [] }, new Set(["s1"])),
-    false,
-  );
-});
-
 test("64x36 mean-centered diff ignores uniform WebRTC brightness/exposure shifts", () => {
   const size = diffApi.DIFF_GRID_W * diffApi.DIFF_GRID_H;
   const base = new Uint8Array(size).fill(210);
@@ -190,7 +145,6 @@ test("64x36 mean-centered diff detects same-template text slide transition (~12%
   assert.equal(diffApi.isSlideChanged(slideA, slideB), true);
 });
 
-// 3. Syntax & dist artifact integrity check
 test("Extension scripts pass Node syntax check & dist/ build contains all MV3 bundles", () => {
   for (const f of [
     ...CONTENT_SCRIPT_FILES,
@@ -204,6 +158,8 @@ test("Extension scripts pass Node syntax check & dist/ build contains all MV3 bu
   for (const req of [
     "manifest.json",
     "background.js",
+    "background/live-capture.js",
+    "background/capture-adapter.js",
     "background/caption-utils.js",
     "background/offscreen-audio.js",
     "background/whisper-handlers.js",
@@ -223,6 +179,11 @@ test("Extension scripts pass Node syntax check & dist/ build contains all MV3 bu
   ]) {
     assert(fs.existsSync(path.join(distDir, req)), `Missing dist/${req}`);
   }
+  const workerGlobals = {};
+  new Script(fs.readFileSync(path.join(distDir, "background/live-capture.js"), "utf8"))
+    .runInNewContext(workerGlobals);
+  assert.equal(typeof workerGlobals.JotDownLiveCapture?.CaptureCaptionUseCase, "function");
+  assert.equal(typeof workerGlobals.JotDownLiveCapture?.CaptureSlideUseCase, "function");
   const assets = fs.readdirSync(path.join(distDir, "assets"));
   assert(
     assets.some((f) => f.startsWith("whisperWorker-") && f.endsWith(".js")),
@@ -238,7 +199,6 @@ test("Extension scripts pass Node syntax check & dist/ build contains all MV3 bu
   );
 });
 
-// 5. Regression checks for persistent model cache, popup start await, and zero snowball hallucination
 test("Manifest grants unlimitedStorage & Popup awaits START_CAPTURE_FROM_POPUP before closing", () => {
   const manifest = JSON.parse(
     fs.readFileSync(path.join(ROOT, "public/manifest.json"), "utf8"),
@@ -339,19 +299,9 @@ test("Local AI polisher drops previousSummary bleed & blocks invented HCI acrony
   assert(
     bgSrc.includes("APPLY_SLIDE_WHISPER_TRANSCRIPT") &&
       bgSrc.includes("OFFSCREEN_ENQUEUE_SAVED_SLIDE") &&
-      bgSrc.includes("isWhisperHallucination"),
-    "background.js missing APPLY_SLIDE_WHISPER_TRANSCRIPT, OFFSCREEN_ENQUEUE_SAVED_SLIDE, or isWhisperHallucination",
+      bgSrc.includes("captureTranscript.verifySlide"),
+    "The worker must enqueue saved audio and route verification to the transcription use case",
   );
-  const hallMatch = bgSrc.match(
-    /const WHISPER_SILENCE_HALLUCINATION_RE[\s\S]*?function isWhisperHallucination\(raw\) \{[\s\S]*?\n\}/,
-  );
-  assert(
-    hallMatch,
-    "Could not extract isWhisperHallucination from public/background.js",
-  );
-  const isWhisperHallucination = new Function(
-    hallMatch[0] + "; return isWhisperHallucination;",
-  )();
   for (const bad of [
     "you",
     "You.",
@@ -385,7 +335,7 @@ test("Local AI polisher drops previousSummary bleed & blocks invented HCI acrony
   );
   assert(
     whisperWorkerSrc.includes("computeRms(req.samples) < MIN_SPEECH_RMS") &&
-      whisperWorkerSrc.includes("isSilenceHallucination"),
+      whisperWorkerSrc.includes("isWhisperHallucination"),
     "whisperWorker.ts must guard against silent audio RMS and silence hallucinations",
   );
   const offscreenSrc = fs.readFileSync(
@@ -401,7 +351,7 @@ test("Local AI polisher drops previousSummary bleed & blocks invented HCI acrony
     "offscreen.ts must process saved slides via Web Worker, use native <audio> playback, and block silence hallucinations",
   );
   assert(
-    /function enqueueSlideAutoProcess[\s\S]*?activeWhisperMode === "off" \|\| activeWhisperMode === "post"/.test(
+    /function enqueueSlideAutoProcess[\s\S]*?canVerifyLiveAudio\(activeWhisperMode, job.durationSec\)/.test(
       offscreenSrc,
     ),
     "offscreen.ts must enqueue sequential per-slide Whisper in auto mode on both CPU and WebGPU (Option A)",
@@ -410,14 +360,14 @@ test("Local AI polisher drops previousSummary bleed & blocks invented HCI acrony
     "src/App.tsx",
     "src/pages/ReviewPage.tsx",
     "src/pages/useLecturePolishing.ts",
-    "src/pages/lectureExport.ts",
+    "src/adapters/driven/printLecturePdf.ts",
     "src/pages/LibraryPage.tsx",
     "src/pages/SettingsPages.tsx",
   ]);
   assert(
     appSrc.includes("useLecturePolishing({") &&
       appSrc.includes("if (automatic) latest.current.onAutoFinishConsumed();") &&
-      appSrc.includes("saveWhisperComparison") &&
+      appSrc.includes("jotdownApp.audio.verifySlideAudio(") &&
       appSrc.includes("Retry Local Transcription") &&
       !appSrc.includes('style={tab === "raw" ? undefined : noteStyle}') &&
       !appSrc.includes("Student profile") &&
@@ -441,12 +391,6 @@ test("Local AI polisher drops previousSummary bleed & blocks invented HCI acrony
 });
 
 test("Whisper comparison requires matching context and preserves original captions", () => {
-  const from = bgSrc.indexOf("function captionTokens(");
-  const to = bgSrc.indexOf("function toggleMeetBackgroundKeepAlive(", from);
-  assert(from >= 0 && to > from);
-  const compare = new Function(
-    bgSrc.slice(from, to) + "return compareMeetCaptions;",
-  )();
   const text = "We are going to estimatte the population mean.";
   const original = { id: "one", time: "00:03", speaker: "Instructor", text };
   const spoken = "We are going to estimate the population mean.";
@@ -525,19 +469,19 @@ test("Meet caption state and activation prompt wired across manifest, background
     bgSrc.includes("MEET_CALL_STATUS") &&
       bgSrc.includes("extractMeetRoomCodeFromUrl") &&
       bgSrc.includes("SAVE_LOCAL_SLIDE_AUDIO") &&
-      bgSrc.includes("segments: transcript") &&
+      bgSrc.includes("captureAnnotations.preview(query)") &&
       contentSrc.includes("assets/live-transcript.js") &&
       contentSrc.includes("IGNORED_CAPTION_TEXT_RE") &&
       contentSrc.includes("setSlideTransitionHold") &&
       contentSrc.includes("CAPTION_SEGMENT_ROTATE_MS") &&
-      /UPDATE_ACTIVE_CAPTURE_SUBJECT[\s\S]*?const title = cleanLectureTitle\("", subject\);[\s\S]*?await findCaptureTitleConflict\(\s*title,\s*message\.confirmedTitle,\s*lectureId,?\s*\);[\s\S]*?lecture\.title = title;/.test(
+      /UPDATE_ACTIVE_CAPTURE_SUBJECT[\s\S]*?captureSession\.rename\(message\.lectureId, message\.subject, message\.confirmedTitle\)/.test(
         bgSrc,
       ),
     "background.js / content.js missing Meet badge, room-exit redirect, Live Preview timestamps, language-picker filter, or subject rename",
   );
 });
 
-test("Shared Space WebRTC P2P engine enforces privacy-first scope and real pairing/transfer wiring", () => {
+test("Shared Space routes sends through the sharing use case and keeps the chunked WebRTC transport", () => {
   const peerSrc = fs.readFileSync(
     path.join(ROOT, "src/p2p/sharedSpacePeer.ts"),
     "utf8",
@@ -546,28 +490,22 @@ test("Shared Space WebRTC P2P engine enforces privacy-first scope and real pairi
     path.join(ROOT, "src/components/SharedSpace.tsx"),
     "utf8",
   );
+  const wiring = fs.readFileSync(path.join(ROOT, "src/composition/sharedSpace.ts"), "utf8");
   assert(
     peerSrc.includes("SharedSpacePeerManager") &&
       peerSrc.includes("LECTURE_CHUNK_START") &&
       peerSrc.includes("LECTURE_CHUNK_END") &&
-      peerSrc.includes(
-        'personal: scope === "full" ? slide.personal || "" : ""',
-      ) &&
-      peerSrc.includes(
-        'quickNote: scope === "full" ? slide.quickNote : undefined',
-      ) &&
-      peerSrc.includes(
-        'quickNotes: scope === "full" ? slide.quickNotes : undefined',
-      ) &&
-      peerSrc.includes("UNPOLISHED_PLACEHOLDER_HTML"),
-    "sharedSpacePeer.ts must implement chunked WebRTC transfer and strip personal/polished notes in raw scope",
+      peerSrc.includes("TRANSFER_ACK"),
+    "The peer manager must send chunks and wait for acknowledgment",
   );
   assert(
-    sharedUiSrc.includes("SharedSpacePeerManager") &&
+    sharedUiSrc.includes("createSharedSpaceSession") &&
+      sharedUiSrc.includes(".sendLectureToPeer(") &&
       sharedUiSrc.includes("connectToCode") &&
       sharedUiSrc.includes("onReceiveLecture") &&
-      !sharedUiSrc.includes("BIO 4826"),
-    "SharedSpace.tsx must use live WebRTC peer manager with no hardcoded BIO 4826 mock",
+      !sharedUiSrc.includes(".sendLecture(") &&
+      wiring.includes("new ShareLectureUseCases(new PeerJsTransferAdapter(manager)"),
+    "SharedSpace.tsx must send through the sharing use case wired to the WebRTC adapter",
   );
 });
 

@@ -1,5 +1,3 @@
-// Hexagonal Core — Pure Annotation & Timestamp Domain Rules
-
 import {
   getSlideQuickNotes,
   type Bookmark,

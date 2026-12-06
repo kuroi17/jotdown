@@ -1,5 +1,4 @@
-// JotDown Shared IndexedDB Helper for MV3 Background Service Worker
-// Schema matches src/db/jotdownDb.ts (jotdown-db v1)
+// Keep this database schema in sync with src/db/jotdownDb.ts.
 
 const JotDownDB = (() => {
   const DB_NAME = "jotdown-db";

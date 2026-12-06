@@ -1,4 +1,3 @@
-// JotDown Content Module — Direct Tab Audio Capture Fallback (Workflow 1 & Floating Pill)
 (function () {
   if (window.__JOTDOWN_CREATE_LOCAL_AUDIO__) return;
 

@@ -1,31 +1,19 @@
-// Driven Adapter — Local Whisper ONNX Web Worker implementation of AudioTranscriberPort
-
-import type { Transcript } from "../../core/domain/lecture";
 import type {
   AudioTranscriberPort,
   TranscribeProgressEvent,
   TranscribeSlideOutput,
 } from "../../core/ports/AudioTranscriberPort";
-import {
-  saveWhisperComparison,
-  transcribeSlideAudioLocally,
-} from "../../ai/localWhisper";
+import { transcribeSlideAudioLocally } from "../../ai/localWhisper";
+import { getSlideAudio } from "../../db/jotdownDb";
 
 export class LocalWhisperAdapter implements AudioTranscriberPort {
-  transcribeSlideAudio(
+  async transcribeSlideAudio(
     slideId: string,
     slideNumber: number,
     onProgress?: (progress: TranscribeProgressEvent) => void,
     signal?: AbortSignal,
   ): Promise<TranscribeSlideOutput> {
-    return transcribeSlideAudioLocally(slideId, slideNumber, onProgress, signal);
-  }
-
-  saveWhisperComparison(
-    lectureId: string,
-    slideId: string,
-    spokenText: string,
-  ): Promise<Transcript[] | null> {
-    return saveWhisperComparison(lectureId, slideId, spokenText);
+    const recording = await getSlideAudio(slideId);
+    return transcribeSlideAudioLocally(recording, slideNumber, onProgress, signal);
   }
 }

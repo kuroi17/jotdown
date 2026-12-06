@@ -1,4 +1,3 @@
-// JotDown Content Module — 3-Step Anti-Forgot Google Meet Prompt Controller
 (function () {
   if (window.__JOTDOWN_CREATE_MEET_PROMPT__) return;
 

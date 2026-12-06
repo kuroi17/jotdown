@@ -1,5 +1,3 @@
-// Hexagonal Core — Application Use Cases for On-Device AI Lecture Polishing
-
 import {
   getSlideRawTranscriptText,
   isPlaceholderPolished,

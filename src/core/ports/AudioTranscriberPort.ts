@@ -1,5 +1,3 @@
-// Hexagonal Core — Outbound (Driven) Port for On-Device Whisper Audio Verification
-
 import type { Transcript } from "../domain/lecture.ts";
 
 export type TranscribeProgressEvent = {
@@ -23,6 +21,9 @@ export interface AudioTranscriberPort {
     onProgress?: (progress: TranscribeProgressEvent) => void,
     signal?: AbortSignal,
   ): Promise<TranscribeSlideOutput>;
+}
+
+export interface WhisperComparisonPort {
   saveWhisperComparison(
     lectureId: string,
     slideId: string,

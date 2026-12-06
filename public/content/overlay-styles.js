@@ -1,4 +1,3 @@
-// JotDown Content Module — Isolated Shadow DOM Styles & Slot Template
 (function () {
   if (window.__JOTDOWN_OVERLAY_TEMPLATE__) return;
 
@@ -656,6 +655,13 @@
         .recording-entry-popup :is(button, textarea):focus-visible {
           outline: 2px solid #7448c3;
           outline-offset: -2px;
+        }
+
+        .recording-entry-hint {
+          margin-top: 8px;
+          color: #544571;
+          font-size: 12px;
+          line-height: 1.45;
         }
 
         .recording-entry-error {

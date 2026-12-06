@@ -1,6 +1,9 @@
-import { getSlideAudio, saveSlideAudioBlob, type LocalAiModelId, type WhisperMode } from "../db/jotdownDb";
+import { getSlideAudio, saveSlideAudioBlob } from "../db/jotdownDb";
+import type { LocalAiModelId, WhisperMode } from "../core/domain/lecture";
 import { cancelLocalPolish, polishSlideLocally } from "../ai/localPolisher";
-import { isWhisperHallucination, transcribeSamplesLocally } from "../ai/localWhisper";
+import { transcribeSamplesLocally } from "../ai/localWhisper";
+import { cleanWhisperOutput, isWhisperHallucination } from "../core/domain/captionQuality";
+import { canPolishLiveAudio, canVerifyLiveAudio } from "../core/domain/captureAudio";
 
 const SAMPLE_RATE = 16000;
 const MIN_RMS_THRESHOLD = 0.009;
@@ -19,7 +22,6 @@ let recorderPausedMs = 0;
 let recordedSlideSeconds = 0;
 const pendingAudioWrites = new Set<Promise<void>>();
 
-// Session state
 let sessionAttached = false;
 let currentLectureId: string | null = null;
 let currentLectureTitle = "";
@@ -59,14 +61,6 @@ async function detectDevice(): Promise<"webgpu" | "wasm"> {
   } catch {}
   detectedDevice = "wasm";
   return "wasm";
-}
-
-function cleanWhisperText(raw: string): string {
-  return (raw || "")
-    .replace(/\[(?:BLANK_AUDIO|MUSIC|APPLAUSE|LAUGHTER|INAUDIBLE|SILENCE)\]/gi, " ")
-    .replace(/\((?:music|applause|laughter|silence|inaudible|speaking[^)]*)\)/gi, " ")
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 function sendBg(payload: Record<string, unknown>): Promise<any> {
@@ -128,8 +122,7 @@ function computeRms(samples: Float32Array): number {
 
 function enqueueSlideAutoProcess(job: PendingSlideJob) {
   // Process completed slides sequentially while Meet captions continue on the active slide.
-  if (!sessionAttached || activeWhisperMode === "off" || activeWhisperMode === "post") return;
-  if (job.durationSec < 2) return;
+  if (!sessionAttached || !canVerifyLiveAudio(activeWhisperMode, job.durationSec)) return;
   if (slideProcessQueue.length >= 30) return;
   if (slideProcessQueue.some((existing) => existing.slideId === job.slideId)) return;
   slideProcessQueue.push(job);
@@ -155,11 +148,10 @@ async function drainSlideQueue() {
         signal.throwIfAborted();
         if (!samples || computeRms(samples) < MIN_RMS_THRESHOLD) continue;
 
-        // Offload Whisper inference to dedicated Web Worker so offscreen playback/recording never stutters
         const result = await transcribeSamplesLocally(samples, undefined, undefined, signal);
 
         signal.throwIfAborted();
-        const text = cleanWhisperText(result?.text || "");
+        const text = cleanWhisperOutput(result?.text || "");
         if (isWhisperHallucination(text)) continue;
 
         const applyRes = await sendBg({
@@ -181,17 +173,9 @@ async function drainSlideQueue() {
           throw new Error("Could not save the transcription comparison.");
         }
 
-        // Option A: On WebGPU, immediately polish the completed slide in the background using lean Local LLM
-        // so almost all slides are already Taglish-verified AND AI-polished when the student clicks Stop & Review!
         const device = await detectDevice();
         signal.throwIfAborted();
-        if (
-          applyRes?.status === "saved" &&
-          device === "webgpu" &&
-          !livePolishDisabled &&
-          sessionAttached &&
-          slideProcessQueue.length <= 3
-        ) {
+        if (canPolishLiveAudio(device, applyRes?.status === "saved", !livePolishDisabled && sessionAttached, slideProcessQueue.length)) {
           try {
             const polished = await polishSlideLocally({
               modelId: activeAiModel,
@@ -403,7 +387,6 @@ async function attachSession(
   slideProcessQueue = [];
   recordedSlideSeconds = 0;
 
-  // Start lightweight per-slide Opus recording immediately (if we already have Slide 1 id)
   if (currentSlideId) {
     startSlideRecorder(currentSlideId);
   }
@@ -538,7 +521,6 @@ chrome.runtime.onMessage.addListener(
       if (sessionAttached && nextSlideId && nextSlideId !== currentSlideId) {
         currentSlideId = nextSlideId;
         recordedSlideSeconds = 0;
-        // Flush previous slide's audio clip -> save to IndexedDB + auto-run Taglish Whisper & Local AI Polish
         void stopSlideRecorder({ autoProcess: true });
         startSlideRecorder(nextSlideId);
         sendResponse({ status: "updated" });

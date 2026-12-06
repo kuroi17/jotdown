@@ -27,28 +27,14 @@ import {
 import {
   defaultAppearance,
   type Appearance,
-  type Bookmark as BookmarkType,
   type Lecture,
-  type LibraryFolder,
   type Slide,
 } from "../data";
-import type { LocalAiModelId, WhisperMode } from "../db/jotdownDb";
 
 export type Page = "review" | "library" | "bookmarks" | "shared" | "settings";
 export type { Toast } from "./feedback";
 
 export const LEGACY_STORAGE_KEY = "jotdown-prototype-v2";
-
-export type StoredState = {
-  lectures: Lecture[];
-  bookmarks: BookmarkType[];
-  appearance: Appearance;
-  lectureAppearances?: Record<string, Appearance>;
-  onboardingComplete: boolean;
-  folders: LibraryFolder[];
-  aiModel?: LocalAiModelId;
-  whisperMode?: WhisperMode;
-};
 
 export const navGroups: { label: string; items: { id: Page; label: string; icon: ComponentType<IconProps> }[] }[] =
   [

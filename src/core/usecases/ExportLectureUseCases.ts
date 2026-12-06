@@ -1,11 +1,10 @@
-// Hexagonal Core — Application Use Cases for Exporting Lectures & Library Backups
-
 import {
   buildLectureMarkdown,
   buildLibraryMarkdown,
   type LectureExportOptions,
 } from "../domain/exportDocument.ts";
 import type { Bookmark, Lecture } from "../domain/lecture.ts";
+import { serializeLibraryBackup } from "../domain/libraryBackup.ts";
 import type { ExportPort } from "../ports/ExportPort.ts";
 import type { LectureRepositoryPort } from "../ports/LectureRepositoryPort.ts";
 
@@ -39,7 +38,7 @@ export class ExportLectureUseCases {
   }
 
   async downloadJsonBackup(): Promise<string> {
-    const json = await this.repo.exportBackupJson();
+    const json = serializeLibraryBackup(await this.repo.readSnapshot(), new Date().toISOString());
     this.exporter.downloadFile("jotdown-backup.json", "application/json", json);
     return json;
   }

@@ -1,5 +1,3 @@
-// Hexagonal Core — Outbound (Driven) Port for On-Device AI Note Polishing
-
 import type { LocalAiModelId } from "../domain/lecture.ts";
 
 export type PolishProgressEvent = {

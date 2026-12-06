@@ -1,37 +1,18 @@
-import { formatDate } from "../components/DashboardPrimitives";
-import { getSpeakerColor, getSpeakerInitials } from "../components/Icons";
+import { getSpeakerColor, getSpeakerInitials } from "../../presentation/speakerAppearance";
 import {
   cleanPolishedHtml as cleanExportPolishedHtml,
   formatSlideHeading,
   getSlideQuickNotes,
   isPlaceholderPolished,
-  type Bookmark,
   type ExportMode,
   type Lecture,
-} from "../core/domain/lecture";
+} from "../../core/domain/lecture";
 import {
-  buildLectureMarkdown,
   exportModeSuffix as modeSuffix,
+  formatIsoDateLabel,
+  getSlideBookmarks,
   type LectureExportOptions,
-} from "../core/domain/exportDocument";
-
-export { isPlaceholderPolished };
-export type { ExportMode, LectureExportOptions };
-
-function getSlideBookmarks(lectureId: string, slideId: string, bookmarks?: Bookmark[]): Bookmark[] {
-  if (!bookmarks || bookmarks.length === 0) return [];
-  return bookmarks.filter((b) => b.lectureId === lectureId && b.slideId === slideId);
-}
-
-export function downloadLectureMarkdown(lecture: Lecture, options: LectureExportOptions = {}) {
-  const doc = buildLectureMarkdown(lecture, options);
-  const url = URL.createObjectURL(new Blob([doc.content], { type: "text/markdown;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = doc.filename;
-  link.click();
-  URL.revokeObjectURL(url);
-}
+} from "../../core/domain/exportDocument";
 
 export function printLecturePdf(lecture: Lecture, options: LectureExportOptions = {}) {
   const mode: ExportMode = options.mode || "both";
@@ -311,7 +292,7 @@ export function printLecturePdf(lecture: Lecture, options: LectureExportOptions 
 <body>
   <header>
     <h1>${escapeHtml(lecture.title)}</h1>
-    <div class="date">${escapeHtml(formatDate(lecture.date))} · ${escapeHtml(modeLabel)}</div>
+    <div class="date">${escapeHtml(formatIsoDateLabel(lecture.date))} · ${escapeHtml(modeLabel)}</div>
   </header>
   ${slidesHtml}
 </body>

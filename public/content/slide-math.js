@@ -1,15 +1,14 @@
-// JotDown Content Module — 64x36 Mean-Centered Luminance Slide Diff & Frame Encoding
 (function () {
   if (window.__JOTDOWN_SLIDE_MATH__) return;
 
   const SAMPLE_INTERVAL_MS = 700;
   const DIFF_GRID_W = 64;
   const DIFF_GRID_H = 36;
-  const DIFF_PIXEL_DELTA = 14; // >=14/255 (~5.5%) local structural luminance shift (mean-normalized)
-  const DIFF_MEAN_THRESHOLD = 0.035; // >3.5% mean structural delta
+  const DIFF_PIXEL_DELTA = 14;
+  const DIFF_MEAN_THRESHOLD = 0.035;
   const DIFF_CHANGED_RATIO = 0.045; // >4.5% of 64x36 blocks changed (catches same-template text slides, ignores tiny pointer/underline)
-  const STABLE_MEAN_DELTA = 0.025; // <=2.5% self-diff for dwell stability
-  const STABLE_CHANGED_RATIO = 0.02; // <=2% changed blocks for dwell stability
+  const STABLE_MEAN_DELTA = 0.025;
+  const STABLE_CHANGED_RATIO = 0.02;
   const DWELL_TIME_MS = 1200; // >=1.2s persistence before committing new slide (prevents transition/shimmer spam)
   const MIN_SLIDE_INTERVAL_MS = 3500; // >=3.5s cooldown between automatic slides (prevents rapid micro-slides)
   const MAX_SNAPSHOT_WIDTH = 1280;

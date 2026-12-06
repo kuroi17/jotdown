@@ -1,4 +1,3 @@
-// JotDown Content Module — Google Meet Auto-Caption Engine & Live Caption Scraper
 (function () {
   if (window.__JOTDOWN_CREATE_CAPTION_SCRAPER__) return;
 
@@ -133,7 +132,6 @@
       const docs = getActiveDocuments();
 
       for (const doc of docs) {
-        // Case 1: Language option already rendered in an open listbox
         const existingOpt = findFilipinoOption(doc);
         if (existingOpt) {
           if (existingOpt.getAttribute("aria-selected") !== "true") {
@@ -175,7 +173,6 @@
           return true;
         }
 
-        // Open the language picker combobox and select Filipino (Philippines)
         try {
           trigger.click();
         } catch {
@@ -212,7 +209,6 @@
           return true;
         }
 
-        // Close the menu cleanly if Filipino wasn't found so no stray popup remains
         try {
           (doc.activeElement || doc.body || doc.documentElement).dispatchEvent(
             new KeyboardEvent("keydown", {
@@ -750,7 +746,6 @@
                 record.slideStartWordIndex = nextWords.length;
               }
             } else if (frontTrim > 0) {
-              // Meet scrolled/trimmed frontTrim old words off the top of the DOM node
               if (record.slideStartWordIndex >= frontTrim) {
                 record.slideStartWordIndex -= frontTrim;
               } else {
@@ -768,7 +763,6 @@
                 record.slideStartWordIndex = 0;
               }
             } else {
-              // Disjoint new caption block inside the same container while staying on the same slide
               if (record.text) {
                 record.committedPrefix = record.text;
               }
@@ -895,7 +889,7 @@
           captionToastTimeout = null;
           if (deps.isCapturing() && captionsHidden) {
             deps.showToast(
-              "Meet captions are hidden by JotDown. Click CC on the pill to show or hide.",
+              "Meet captions are hidden from view. Click the crossed-out captions icon in the JotDown toolbar to show them.",
             );
           }
         }, 450);
@@ -916,7 +910,6 @@
         });
       }
 
-      // Observe Google Meet Document Picture-in-Picture window when user switches tabs
       if (window.documentPictureInPicture) {
         if (window.documentPictureInPicture.window) {
           attachPipCaptionObserver(window.documentPictureInPicture.window);
@@ -941,7 +934,6 @@
       // Periodic fallback check in case captions region or PiP mounts lazily
       captionScanInterval = window.setInterval(scanMeetCaptions, 1500);
 
-      // Non-blocking hint on Google Meet if captions remain off after 10s
       if (isMeetPage()) {
         captionHintTimeout = window.setTimeout(() => {
           if (
@@ -1042,7 +1034,6 @@
             pipEnterHandler,
           );
         } catch {
-          // ignore
         }
         pipEnterHandler = null;
       }

@@ -1,4 +1,6 @@
-import { useEffect, useId, useRef, useState, type ComponentType, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useId, useRef, useState, type ComponentType } from "react";
+import { parseLibraryBackup, type BackupPayload } from "../core/domain/libraryBackup";
+import type { LibraryChanges, LibraryCommand } from "../core/domain/libraryOrganization";
 import { Database } from "lucide-react";
 import {
   appearanceStyle,
@@ -13,7 +15,6 @@ import {
   presets,
   SunContrast,
   Swatches,
-  type StoredState,
   type Toast,
 } from "../components/DashboardPrimitives";
 import DeleteConfirmation from "../components/DeleteConfirmation";
@@ -95,7 +96,7 @@ export function SettingsPage({
   aiModel,
   onAiModelChange,
   onRestore,
-  onChange,
+  onCommand,
   toast,
 }: {
   visible: boolean;
@@ -105,8 +106,8 @@ export function SettingsPage({
   appearance: Appearance;
   aiModel: LocalAiModelId;
   onAiModelChange: (model: LocalAiModelId) => void;
-  onRestore: (data: StoredState) => Promise<void>;
-  onChange: Dispatch<SetStateAction<Lecture[]>>;
+  onRestore: (data: BackupPayload) => Promise<void>;
+  onCommand: (command: LibraryCommand) => Promise<LibraryChanges | undefined>;
   toast: (toast: Toast) => void;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
@@ -118,7 +119,7 @@ export function SettingsPage({
   const [dialog, setDialog] = useState<"export" | "capture" | "select" | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [deleteRequest, setDeleteRequest] = useState<{ recordings: Lecture[]; all: boolean } | null>(null);
-  const [backupToRestore, setBackupToRestore] = useState<StoredState | null>(null);
+  const [backupToRestore, setBackupToRestore] = useState<BackupPayload | null>(null);
   const [storageUsage, setStorageUsage] = useState<number>();
   const [whisperEnabled, setWhisperEnabled] = useState(true);
   const [reduceMotion, setReduceMotion] = useState(() => {
@@ -193,9 +194,7 @@ export function SettingsPage({
 
   async function restoreBackup(file: File) {
     try {
-      const data = JSON.parse(await file.text()) as StoredState;
-      if (!Array.isArray(data.lectures) || !Array.isArray(data.bookmarks)) throw new Error();
-      setBackupToRestore(data);
+      setBackupToRestore(parseLibraryBackup(await file.text()));
     } catch {
       toast({ message: "This file is not a valid JotDown backup." });
     }
@@ -211,11 +210,10 @@ export function SettingsPage({
     closeDialog();
   }
 
-  function deleteRecordings(recordings: Lecture[], all: boolean) {
-    const ids = new Set(recordings.map(({ id }) => id));
-    onChange((current) => current.map((lecture) =>
-      ids.has(lecture.id) && !lecture.deleted ? { ...lecture, deleted: true } : lecture,
-    ));
+  async function deleteRecordings(recordings: Lecture[], all: boolean) {
+    const changes = await onCommand({ kind: "set-deleted", lectureIds: recordings.map(({ id }) => id), deleted: true });
+    if (!changes?.undo) return;
+    const { undo } = changes;
     setSelected([]);
     closeDialog();
     if (all) {
@@ -225,9 +223,7 @@ export function SettingsPage({
         tone: "success",
         message: "Selected lectures deleted.",
         action: "Undo",
-        onAction: () => onChange((current) => current.map((lecture) =>
-          ids.has(lecture.id) ? { ...lecture, deleted: false } : lecture,
-        )),
+        onAction: () => { void onCommand(undo); },
       });
     }
   }
@@ -675,8 +671,6 @@ export function GettingStarted({ onStart, onComplete }: { onStart: () => void; o
     </div>
   );
 }
-
-// CaptureFlow removed from dashboard; capture is managed via the Chrome Extension popup & floating indicator.
 
 export function CustomizePage({
   applied,

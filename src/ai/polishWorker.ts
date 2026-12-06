@@ -1,6 +1,6 @@
 import { env, pipeline } from "@huggingface/transformers";
 import ortWasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url";
-import type { LocalAiModelId } from "../db/jotdownDb";
+import type { LocalAiModelId } from "../core/domain/lecture";
 
 const MODEL_REPOS: Record<LocalAiModelId, string> = {
   "Qwen2.5-0.5B-Instruct": "onnx-community/Qwen2.5-0.5B-Instruct",
@@ -56,7 +56,6 @@ async function requestPersistentStorage(): Promise<void> {
       await self.navigator.storage.persist();
     }
   } catch {
-    // non-fatal
   }
 }
 
@@ -81,7 +80,6 @@ async function detectDevice(): Promise<"webgpu" | "wasm"> {
       if (adapter) return "webgpu";
     }
   } catch {
-    // WebGPU unavailable -> use WASM
   }
   return "wasm";
 }
@@ -161,7 +159,6 @@ async function getGenerator(
     try {
       return await loadWith(preferredDevice, "q4", cachedLocally);
     } catch {
-      // Fallback: if WebGPU failed, retry cleanly on WASM CPU
       if (preferredDevice === "webgpu") {
         try {
           return await loadWith("wasm", "q4", cachedLocally);
@@ -192,12 +189,10 @@ function normWord(w: string): string {
   return (w || "").toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "");
 }
 
-// Clean ASR stutters, filler noise, and repeated loops while preserving all factual content
 function cleanAsrTranscript(raw: string): string {
   let text = stripTimestamps(raw);
   if (!text) return "";
 
-  // Fix common Google Meet speech-to-text stammers and partial-word stutters
   const replacements: [RegExp, string][] = [
     [/\b(?:ag|ag-)\s+agenda\b/gi, "agenda"],
     [/\b(?:co|coh)\s+cohort\b/gi, "cohort"],
@@ -270,7 +265,6 @@ function cleanAsrTranscript(raw: string): string {
     text = text.replace(pattern, rep);
   }
 
-  // Collapse consecutive repeated words & 2-3 word stutter loops
   const words = text.split(/\s+/).filter(Boolean);
   const deduped: string[] = [];
   let run = 0;
@@ -303,7 +297,6 @@ function sampleFullSlideTranscript(cleaned: string, maxChars = 2200): string {
     return `${cleaned.slice(0, third).trim()} ... ${cleaned.slice(midStart, midStart + third).trim()} ... ${cleaned.slice(-third).trim()}`;
   }
 
-  // Deduplicate near-identical sentences and filter low-signal timer wait filler
   const seenKeys = new Set<string>();
   const highSignal: string[] = [];
   for (const s of sentences) {
@@ -324,7 +317,6 @@ function sampleFullSlideTranscript(cleaned: string, maxChars = 2200): string {
   const joined = highSignal.join(" ");
   if (joined.length <= maxChars) return joined;
 
-  // Pick 40% from beginning, 30% from middle, 30% from end so no part of a long slide is lost
   const startBudget = Math.floor(maxChars * 0.42);
   const midBudget = Math.floor(maxChars * 0.28);
   const endBudget = maxChars - startBudget - midBudget;
@@ -360,7 +352,6 @@ function sampleFullSlideTranscript(cleaned: string, maxChars = 2200): string {
   return [...startPart, ...midPart, ...endPart].join(" ");
 }
 
-// Deterministic, hallucination-free formatter for short or conversational transition slides (< 25 words)
 function formatShortOrTransitionSlide(
   cleanedText: string,
   req: Extract<PolishRequest, { type: "POLISH_SLIDE" }>,
@@ -403,7 +394,6 @@ function buildMessages(
       : `Slide ${req.slideNumber}`;
   const lectureCtx = req.lectureTitle ? ` | ${req.lectureTitle}` : "";
 
-  // Lean ~55-token prompt (zero few-shot bloat, zero previousSummary bleed -> 3-4x faster & zero snowball hallucinations)
   return [
     {
       role: "system",
@@ -564,7 +554,6 @@ function isTaglishTranscript(text: string): boolean {
   return Boolean(matches && matches.length >= 2);
 }
 
-// Verify every generated sentence/bullet against the actual transcript and strip any hallucinated or duplicate lines
 function verifyAndCleanModelOutput(
   rawMarkdown: string,
   cleanedTranscript: string,
@@ -598,7 +587,6 @@ function verifyAndCleanModelOutput(
   for (const line of lines) {
     const lowerLine = line.toLowerCase();
 
-    // 1. Skip orphan label headers, outline-loop headings (Subtopic/Subsubtopic/Objective), echoed context, or leaked placeholders
     if (
       /^(?:#{1,4}\s*)?(?:summary(?:\s*&\s*key\s*points)?|key\s*points?|the\s*key\s*points?|takeaway(?:\s+sentence)?|factual\s+bullet\s+points?|bullet\s+points?|topic\s+title|topic\s+summary|introduction|overview|action\s*(?:items|steps)|focus\s*areas|purpose|next\s*steps|additional\s*information|note|notes|conclusion|study\s*notes|concise\s+heading|(?:learning\s+)?objectives?|(?:topic\s+)?(?:sub)+topics?)\s*:?\s*$/i.test(
         line,
@@ -613,7 +601,6 @@ function verifyAndCleanModelOutput(
       continue;
     }
 
-    // 2. Hard block known hallucination patterns unless explicitly present in sourceCorpus
     let blocked = false;
     for (const term of HALLUCINATION_BLOCKLIST) {
       if (lowerLine.includes(term) && !sourceCorpus.includes(term)) {
@@ -629,7 +616,6 @@ function verifyAndCleanModelOutput(
       continue;
     }
 
-    // 3. Handle heading line
     if (
       /^#{1,4}\s+/.test(line) ||
       /^(?:topic\s+title|title|topic)\s*:\s*/i.test(line) ||
@@ -648,7 +634,6 @@ function verifyAndCleanModelOutput(
       continue;
     }
 
-    // Strip redundant template label prefixes on body paragraphs
     const cleanedBodyLine = line
       .replace(
         /^(?:summary|takeaway(?:\s+sentence)?|topic\s+summary|introduction|(?:learning\s+)?objectives?|(?:topic\s+)?(?:sub)+topics?)\s*:\s*/i,
@@ -657,7 +642,6 @@ function verifyAndCleanModelOutput(
       .trim();
     if (!cleanedBodyLine) continue;
 
-    // 4. Deduplicate near-identical bullets or sentences (e.g. 3x "Supporting You:")
     const dedupSignature = cleanedBodyLine
       .toLowerCase()
       .replace(/^[-*•]\s*/, "")
@@ -701,7 +685,6 @@ function verifyAndCleanModelOutput(
       }
       const overlapRatio = matched / tokens.length;
       if (tokens.length < 3 ? matched === 0 : taglish ? matched === 0 : overlapRatio < 0.25) {
-        // Line is ungrounded fabrication -> discard
         continue;
       }
     }
@@ -773,7 +756,6 @@ self.onmessage = async (event: MessageEvent<PolishRequest>) => {
     const cleanedTranscript = cleanAsrTranscript(req.rawTranscript);
     const plainWords = cleanedTranscript.split(/\s+/).filter(Boolean);
 
-    // Deterministic formatting for short/transition transcripts (< 30 words) so tiny models never waste GPU time or invent essays
     if (plainWords.length < 30) {
       self.postMessage({
         type: "RESULT",
@@ -787,7 +769,6 @@ self.onmessage = async (event: MessageEvent<PolishRequest>) => {
 
     const sampledTranscript = sampleFullSlideTranscript(cleanedTranscript, 1050);
     const messages = buildMessages(sampledTranscript, req);
-    // Tight token budget for concise, fast study notes (cuts decode time ~40%)
     const dynamicMaxTokens = Math.min(115, Math.max(60, Math.round(plainWords.length * 1.1)));
     const genOptions = {
       max_new_tokens: dynamicMaxTokens,

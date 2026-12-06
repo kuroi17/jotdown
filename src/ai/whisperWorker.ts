@@ -1,5 +1,6 @@
 import { env, pipeline } from "@huggingface/transformers";
 import ortWasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url";
+import { cleanWhisperOutput, isWhisperHallucination } from "../core/domain/captionQuality";
 
 // Configure local ONNX Runtime WASM binaries (Chrome MV3 CSP-safe)
 env.allowLocalModels = false;
@@ -135,8 +136,6 @@ async function getTranscriber(requestId: string) {
 }
 
 const MIN_SPEECH_RMS = 0.008;
-const SILENCE_HALLUCINATION_RE =
-  /^(?:you(?:\s+you)*|thank\s+you(?:\s+very\s+much|\s+so\s+much|\s+for\s+watching)?|thanks(?:\s+for\s+watching)?|please\s+subscribe|subtitles?\s+by[\s\S]*|amara\s+org[\s\S]*|bye(?:\s+bye)*|okay|ok|oh|uh|um|ah|hmm|mm|yeah|yes|no|so|the)$/i;
 
 function computeRms(samples: Float32Array): number {
   if (!samples || samples.length === 0) return 0;
@@ -145,28 +144,6 @@ function computeRms(samples: Float32Array): number {
     sumSq += samples[i] * samples[i];
   }
   return Math.sqrt(sumSq / samples.length);
-}
-
-function cleanWhisperOutput(raw: string): string {
-  return (raw || "")
-    .replace(/\[(?:BLANK_AUDIO|MUSIC|APPLAUSE|LAUGHTER|INAUDIBLE|SILENCE)\]/gi, " ")
-    .replace(/\((?:music|applause|laughter|silence|inaudible|speaking[^)]*)\)/gi, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function isSilenceHallucination(text: string): boolean {
-  if (!text || text.length < 3 || /^[.\s,?!…\-–—]+$/.test(text)) return true;
-  const norm = text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!norm || norm.length < 2) return true;
-  if (SILENCE_HALLUCINATION_RE.test(norm)) return true;
-  const words = norm.split(" ").filter(Boolean);
-  if (words.length >= 4 && new Set(words).size / words.length < 0.25) return true;
-  return false;
 }
 
 self.addEventListener("message", async (event: MessageEvent<WhisperRequest>) => {
@@ -194,7 +171,7 @@ self.addEventListener("message", async (event: MessageEvent<WhisperRequest>) => 
     });
 
     const text = cleanWhisperOutput(result?.text || "");
-    if (isSilenceHallucination(text)) {
+    if (isWhisperHallucination(text)) {
       throw new Error("No clear speech detected in this slide's audio clip — original captions kept intact.");
     }
 

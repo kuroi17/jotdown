@@ -1,31 +1,31 @@
-// Driven Adapter — IndexedDB + BroadcastChannel implementation of LectureRepositoryPort
-
 import type {
   Appearance,
   Bookmark,
   JotDownSnapshot,
   Lecture,
-  LibraryFolder,
   QuickNote,
 } from "../../core/domain/lecture";
-import type { BackupPayload, LectureRepositoryPort } from "../../core/ports/LectureRepositoryPort";
+import type { LibraryChanges, LibraryRecords } from "../../core/domain/libraryOrganization";
+import type { BackupPayload } from "../../core/domain/libraryBackup";
+import type { LectureRepositoryPort, SlideRecording } from "../../core/ports/LectureRepositoryPort";
 import {
   broadcastSync,
   deleteBookmark,
-  exportBackupJson,
+  editLibrary,
+  editSlideQuickNote,
   getLectureAudioSlideIds,
-  importBackupJson,
+  getSlideAudio,
+  insertSharedLecture,
   loadOrSeedDatabase,
   putBookmark,
   readFullSnapshot,
+  restoreLibraryBackup,
   saveLectureAppearance,
   saveSlidePolish,
   saveSlideQuickNote,
   saveSlideStudyNote,
   setMeta,
   subscribeSync,
-  syncFolders,
-  syncLectures,
   updateBookmarkNote,
 } from "../../db/jotdownDb";
 
@@ -38,8 +38,12 @@ export class IndexedDbLectureRepository implements LectureRepositoryPort {
     return readFullSnapshot(options);
   }
 
-  syncLectures(lectures: Lecture[]): Promise<void> {
-    return syncLectures(lectures);
+  insertSharedLecture(lecture: Lecture): Promise<Lecture> {
+    return insertSharedLecture(lecture);
+  }
+
+  editLibrary(plan: (records: LibraryRecords) => LibraryChanges | undefined) {
+    return editLibrary(plan);
   }
 
   saveSlidePolish(lectureId: string, slideId: string, polished: string): Promise<void> {
@@ -54,6 +58,10 @@ export class IndexedDbLectureRepository implements LectureRepositoryPort {
     return saveSlideQuickNote(lectureId, slideId, note);
   }
 
+  editSlideQuickNote(lectureId: string, slideId: string, noteId: string, text: string | null): Promise<boolean> {
+    return editSlideQuickNote(lectureId, slideId, noteId, text);
+  }
+
   putBookmark(bookmark: Bookmark): Promise<void> {
     return putBookmark(bookmark);
   }
@@ -64,10 +72,6 @@ export class IndexedDbLectureRepository implements LectureRepositoryPort {
 
   updateBookmarkNote(id: string, note: string): Promise<boolean> {
     return updateBookmarkNote(id, note);
-  }
-
-  syncFolders(folders: LibraryFolder[]): Promise<void> {
-    return syncFolders(folders);
   }
 
   saveLectureAppearance(lectureId: string, appearance: Appearance): Promise<void> {
@@ -82,12 +86,12 @@ export class IndexedDbLectureRepository implements LectureRepositoryPort {
     return getLectureAudioSlideIds(lectureId);
   }
 
-  exportBackupJson(): Promise<string> {
-    return exportBackupJson();
+  getSlideRecording(slideId: string): Promise<SlideRecording | undefined> {
+    return getSlideAudio(slideId);
   }
 
-  importBackupJson(data: BackupPayload): Promise<JotDownSnapshot> {
-    return importBackupJson(data);
+  restoreBackup(data: BackupPayload): Promise<JotDownSnapshot> {
+    return restoreLibraryBackup(data);
   }
 
   broadcastSync(reason?: string): void {
