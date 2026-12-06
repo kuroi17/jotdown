@@ -26,11 +26,7 @@
    <b>Salem, Jillian Ayesa T.</b>
 </p>
 
-## JotDown
 
-**JotDown is a Chrome extension for taking lecture notes in Google Meet.** It captures slides and captions together, so you can go back to the right slide when reviewing a lecture. Add quick notes and bookmarks during class, then review the transcript, generate study notes on your device, or export your notes as Markdown or PDF.
-
----
 
 ## Table of Contents
 
@@ -117,7 +113,7 @@ The steps below explain each part in more detail.
 A small JotDown bar appears in the Meet tab. You can drag it anywhere on the screen.
 
 <p align="center">
-  <img width="640" height="360" alt="JotDown Lesson Capture and Live Preview" src="https://github.com/user-attachments/assets/0d7c2c44-c55c-432c-bb1e-6ca8c78bd4c5">
+  <img width="672" height="378" alt="JotDown Lesson Capture and Live Preview" src="https://github.com/user-attachments/assets/0773d025-7df4-4591-9557-5cd6dce51c33" />
 </p>
 
 | Button | What it does |
