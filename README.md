@@ -116,7 +116,9 @@ The steps below explain each part in more detail.
 
 A small JotDown bar appears in the Meet tab. You can drag it anywhere on the screen.
 
-https://github.com/user-attachments/assets/a577d4ef-5c23-49aa-a2f6-c05b93b4abce
+<p align="center">
+  <img width="640" height="360" alt="JotDown Lesson Capture and Live Preview" src="https://github.com/user-attachments/assets/0d7c2c44-c55c-432c-bb1e-6ca8c78bd4c5">
+</p>
 
 | Button | What it does |
 |---|---|
