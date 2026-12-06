@@ -1,58 +1,13 @@
 import Peer, { type DataConnection } from "peerjs";
-import type { Lecture } from "../data";
-
-export type ShareScope = "raw" | "full";
-
-export type PeerLectureSummary = {
-  id: string;
-  title: string;
-  date: string;
-  duration: string;
-  slideCount: number;
-  course: string;
-  excerpt: string;
-};
-
-export type ConnectedPeer = {
-  peerId: string;
-  code: string;
-  name: string;
-  lectures: PeerLectureSummary[];
-  connectedAt: number;
-};
-
-export type IncomingLectureRequest = {
-  requestId: string;
-  fromPeerId: string;
-  fromName: string;
-  fromCode: string;
-  lectureId: string;
-  lectureTitle: string;
-  message: string;
-  receivedAt: number;
-  nudged?: boolean;
-};
-
-export type ReceivedLectureTransfer = {
-  transferId: string;
-  requestId?: string;
-  fromPeerId: string;
-  fromName: string;
-  scope: ShareScope;
-  includedItems: string[];
-  totalBytes: number;
-  durationMs: number;
-  note?: string;
-  lecture: Lecture;
-};
-
-export type TransferProgress = {
-  direction: "sending" | "receiving";
-  transferId: string;
-  lectureTitle: string;
-  peerName: string;
-  percent: number;
-};
+import { generateSpaceCode, saveSpaceCode } from "../adapters/driven/BrowserSharedSpaceStorage";
+import type { Lecture, ShareScope } from "../core/domain/lecture";
+import { normalizeSpaceCode, type PeerLectureSummary } from "../core/domain/lectureSharing";
+import type {
+  ConnectedPeer,
+  ScopedLectureTransfer,
+  SharedSpaceCallbacks,
+  SharedSpaceConnectionPort,
+} from "../core/ports/PeerTransferPort";
 
 type WireMessage =
   | { type: "CLAIM_LECTURE"; code: string }
@@ -120,30 +75,10 @@ type WireMessage =
       durationMs: number;
     };
 
-export const UNPOLISHED_PLACEHOLDER_HTML =
-  "<p>Click Re-polish with Local AI to organize into structured notes.</p>";
-
 const PEER_ID_PREFIX = "jotdown-space-";
 const OFFER_ID_PREFIX = "jotdown-lecture-";
 const CHUNK_SIZE = 16000;
 const MAX_BUFFERED_AMOUNT = 256 * 1024;
-const PEER_NAME_STORAGE_KEY = "jotdown-shared-peer-name";
-const PEER_CODE_STORAGE_KEY = "jotdown-shared-space-code";
-
-export function generateSpaceCode(): string {
-  const num = Math.floor(1000 + Math.random() * 9000);
-  return `JOT-${num}`;
-}
-
-export function normalizeSpaceCode(raw: string): string {
-  const cleaned = (raw || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-  if (!cleaned) return "";
-  if (/^\d{4}$/.test(cleaned)) return `JOT-${cleaned}`;
-  if (cleaned.startsWith("JOT") && cleaned.length > 3) {
-    return `JOT-${cleaned.slice(3)}`;
-  }
-  return cleaned;
-}
 
 export function codeToPeerId(code: string): string {
   const normalized = normalizeSpaceCode(code).replace(/[^A-Z0-9]/g, "");
@@ -155,157 +90,6 @@ export function peerIdToCode(peerId: string): string {
   return normalizeSpaceCode(raw);
 }
 
-export function loadSavedPeerName(): string {
-  try {
-    const saved = localStorage.getItem(PEER_NAME_STORAGE_KEY)?.trim();
-    if (saved) return saved;
-  } catch {
-    // ignore
-  }
-  return `Student ${Math.floor(10 + Math.random() * 89)}`;
-}
-
-export function savePeerName(name: string): string {
-  const clean = name.trim().slice(0, 32) || "Student";
-  try {
-    localStorage.setItem(PEER_NAME_STORAGE_KEY, clean);
-  } catch {
-    // ignore
-  }
-  return clean;
-}
-
-export function loadOrCreateSpaceCode(): string {
-  try {
-    const saved = sessionStorage.getItem(PEER_CODE_STORAGE_KEY);
-    if (saved && normalizeSpaceCode(saved)) return normalizeSpaceCode(saved);
-    const created = generateSpaceCode();
-    sessionStorage.setItem(PEER_CODE_STORAGE_KEY, created);
-    return created;
-  } catch {
-    return generateSpaceCode();
-  }
-}
-
-export function stripHtmlPlain(html: string): string {
-  return (html || "")
-    .replace(/<[^>]*>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-export function summarizeLectureForCatalog(
-  lecture: Lecture,
-  folderName?: string,
-): PeerLectureSummary {
-  const firstSlide = lecture.slides[0];
-  const rawExcerpt =
-    firstSlide?.transcript?.[0]?.text ||
-    (firstSlide?.polished ? stripHtmlPlain(firstSlide.polished) : "") ||
-    "Saved locally in My Library.";
-  return {
-    id: lecture.id,
-    title: lecture.title,
-    date: lecture.date,
-    duration: lecture.duration,
-    slideCount: lecture.slides.length || lecture.slideCount,
-    course: folderName || "Recordings",
-    excerpt: rawExcerpt.slice(0, 280),
-  };
-}
-
-export function buildShareableLecture(lecture: Lecture, scope: ShareScope): Lecture {
-  const receivedId = `shared-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  const slides = lecture.slides.map((slide, idx) => ({
-    ...slide,
-    id: `${receivedId}-s${idx + 1}`,
-    transcript: (slide.transcript || []).map((seg, segIdx) => ({
-      ...seg,
-      id: `${receivedId}-s${idx + 1}-t${segIdx + 1}`,
-    })),
-    personal: scope === "full" ? slide.personal || "" : "",
-    quickNote: scope === "full" ? slide.quickNote : undefined,
-    quickNotes: scope === "full" ? slide.quickNotes : undefined,
-    polished:
-      scope === "full"
-        ? slide.polished || UNPOLISHED_PLACEHOLDER_HTML
-        : UNPOLISHED_PLACEHOLDER_HTML,
-  }));
-
-  return {
-    ...lecture,
-    id: receivedId,
-    folderId: null,
-    deleted: false,
-    slideCount: slides.length,
-    slides,
-  };
-}
-
-export function estimateLectureShareSize(lecture: Lecture, scope: ShareScope) {
-  const enc = new TextEncoder();
-  let slideBytes = 0;
-  let transcriptBytes = 0;
-  let personalBytes = 0;
-  let polishedBytes = 0;
-  let totalWords = 0;
-
-  for (const slide of lecture.slides) {
-    if (slide.imageDataUrl) {
-      slideBytes += enc.encode(slide.imageDataUrl).length;
-    }
-    const transcriptJson = JSON.stringify(slide.transcript || []);
-    transcriptBytes += enc.encode(transcriptJson).length;
-    for (const seg of slide.transcript || []) {
-      totalWords += (seg.text || "").trim().split(/\s+/).filter(Boolean).length;
-    }
-    if (scope === "full") {
-      personalBytes += enc.encode(slide.personal || "").length;
-      personalBytes += enc.encode(slide.quickNote?.text || "").length;
-      for (const note of slide.quickNotes || []) {
-        personalBytes += enc.encode(note.text).length;
-      }
-      polishedBytes += enc.encode(slide.polished || "").length;
-    }
-  }
-
-  const totalBytes = slideBytes + transcriptBytes + personalBytes + polishedBytes + 512;
-  return {
-    totalBytes,
-    slideBytes,
-    transcriptBytes,
-    personalBytes,
-    polishedBytes,
-    totalWords,
-  };
-}
-
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-export type SharedSpaceCallbacks = {
-  onStatusChange: (status: "connecting" | "ready" | "error", detail?: string) => void;
-  onCodeChange: (code: string) => void;
-  onPeersChange: (peers: ConnectedPeer[]) => void;
-  onClaimRejected?: (code: string) => void;
-  onIncomingRequest: (req: IncomingLectureRequest) => void;
-  onRequestCanceled: (requestId: string) => void;
-  onRequestNudged: (requestId: string, fromName: string) => void;
-  onRequestDeclined: (requestId: string, lectureTitle: string, fromName: string) => void;
-  onTransferProgress: (progress: TransferProgress | null) => void;
-  onLectureReceived: (transfer: ReceivedLectureTransfer) => void;
-  onTransferAck: (ack: {
-    transferId: string;
-    requestId?: string;
-    lectureTitle: string;
-    totalBytes: number;
-    durationMs: number;
-  }) => void;
-};
-
 type IncomingBuffer = {
   meta: Extract<WireMessage, { type: "LECTURE_CHUNK_START" }>;
   fromPeerId: string;
@@ -313,7 +97,7 @@ type IncomingBuffer = {
   receivedCount: number;
 };
 
-export class SharedSpacePeerManager {
+export class SharedSpacePeerManager implements SharedSpaceConnectionPort {
   private peer: Peer | null = null;
   private connections = new Map<string, DataConnection>();
   private peers = new Map<string, ConnectedPeer>();
@@ -378,7 +162,6 @@ export class SharedSpacePeerManager {
       try {
         peer.reconnect();
       } catch {
-        // ignore
       }
     });
 
@@ -388,14 +171,9 @@ export class SharedSpacePeerManager {
         try {
           peer.destroy();
         } catch {
-          // ignore
         }
         const nextCode = generateSpaceCode();
-        try {
-          sessionStorage.setItem(PEER_CODE_STORAGE_KEY, nextCode);
-        } catch {
-          // ignore
-        }
+        saveSpaceCode(nextCode);
         this.initPeer(nextCode);
         return;
       }
@@ -853,8 +631,7 @@ export class SharedSpacePeerManager {
   public async sendLecture(
     peerId: string,
     lecture: Lecture,
-    scope: ShareScope,
-    options?: { requestId?: string; note?: string },
+    { scope, includedItems, requestId, note }: Omit<ScopedLectureTransfer, "peerId" | "lecture">,
   ): Promise<{ ok: boolean; totalBytes: number; durationMs: number; error?: string }> {
     const conn = this.connections.get(peerId);
     if (!conn?.open) {
@@ -863,28 +640,23 @@ export class SharedSpacePeerManager {
 
     const peerInfo = this.peers.get(peerId);
     const peerName = peerInfo?.name || peerIdToCode(peerId);
-    const shareable = buildShareableLecture(lecture, scope);
-    const json = JSON.stringify(shareable);
+    const json = JSON.stringify(lecture);
     const totalBytes = new TextEncoder().encode(json).length;
     const totalChunks = Math.max(1, Math.ceil(json.length / CHUNK_SIZE));
     const transferId = `tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const includedItems =
-      scope === "full"
-        ? ["Lecture slides", "Raw transcript", "Personal notes", "AI-polished notes"]
-        : ["Lecture slides", "Raw transcript"];
     const startedAt = Date.now();
 
     const startMsg: WireMessage = {
       type: "LECTURE_CHUNK_START",
       transferId,
-      requestId: options?.requestId,
+      requestId,
       fromName: this.localName,
       totalChunks,
       totalBytes,
       scope,
       includedItems,
-      lectureTitle: shareable.title,
-      note: options?.note,
+      lectureTitle: lecture.title,
+      note,
       startedAt,
     };
     conn.send(startMsg);
@@ -915,7 +687,7 @@ export class SharedSpacePeerManager {
         this.callbacks.onTransferProgress({
           direction: "sending",
           transferId,
-          lectureTitle: shareable.title,
+          lectureTitle: lecture.title,
           peerName,
           percent: Math.round(((i + 1) / totalChunks) * 100),
         });
@@ -969,7 +741,6 @@ export class SharedSpacePeerManager {
       try {
         conn.close();
       } catch {
-        // ignore
       }
     }
     this.connections.clear();
@@ -979,7 +750,6 @@ export class SharedSpacePeerManager {
       try {
         this.peer.destroy();
       } catch {
-        // ignore
       }
       this.peer = null;
     }

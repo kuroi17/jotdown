@@ -1,5 +1,3 @@
-// JotDown Extension - Session Coordinator, Slide/Caption Loops, In-Call Pill & Audio Fallback (MV3)
-
 (function () {
   if (window.__JOTDOWN_CONTENT_SCRIPT_LOADED__) return;
   window.__JOTDOWN_CONTENT_SCRIPT_LOADED__ = true;
@@ -54,7 +52,6 @@
   let sampleInterval = null;
   let isSamplingFrame = false;
 
-  // Slide diff state
   let committedLuma = null;
   let candidateLuma = null;
   let candidateSince = 0;
@@ -65,7 +62,6 @@
   let reportedTranscriptionFailure = false;
   let disposeStopConfirmation = null;
 
-  // Draggable pill state
   let pillX = null;
   let pillY = 16;
   let isDragging = false;
@@ -146,7 +142,6 @@
   async function sampleCurrentFrame(options = {}) {
     const { allowFallback = false, video: providedVideo } = options;
 
-    // Primary: direct presentation <video> frame capture
     const video = providedVideo !== undefined ? providedVideo : findPresentationVideo();
     if (video) {
       const luma = computeGrayscaleLuma(video, video.videoWidth, video.videoHeight);
@@ -166,7 +161,6 @@
       return null;
     }
 
-    // Fallback: visible tab screenshot via background.js (for meeting grid, discussion stage, or non-Meet demo tabs)
     const panels = shadowRoot?.querySelectorAll(".live-preview:not([hidden]), .recording-entry-popup:not([hidden]), #toast-slot") || [];
     for (const panel of panels) panel.classList.add("capture-hidden");
     const tabRes = await sendBgMessage({ action: "CAPTURE_VISIBLE_TAB" });
@@ -225,7 +219,6 @@
       localAudio.rotateLocalSlideAudio(activeSlideId);
       renderPill();
     } else if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
-      // Dev-browser fallback
       slideCount++;
       activeSlideId = `dev-s${slideCount}`;
       captionScraper.setSlideTransitionHold(false);
@@ -265,11 +258,9 @@
       const video = findPresentationVideo();
 
       if (video) {
-        // PRESENTATION MODE: Screen share / PPT / Google Slides actively running
         const frame = await sampleCurrentFrame({ video, allowFallback: false });
         if (!frame || epoch !== captureEpoch || isPaused) return;
 
-        // Skip pure-black loading/pre-play video frames so they never clutter the slide deck
         if (isNearBlackFrame(frame.luma)) {
           candidateLuma = null;
           candidateSince = 0;
@@ -286,7 +277,6 @@
         }
 
         if (!isSlideChanged(frame.luma, committedLuma)) {
-          // Visually back to current slide -> discard transient candidate
           candidateLuma = null;
           candidateSince = 0;
           captionScraper.setSlideTransitionHold(false);
@@ -294,7 +284,6 @@
         }
 
         if (!candidateLuma || !isCandidateStable(frame.luma, candidateLuma)) {
-          // New transition or still animating/annotating -> reset dwell timer to latest frame
           candidateLuma = frame.luma;
           candidateSince = now;
           captionScraper.setSlideTransitionHold(true);
@@ -313,8 +302,6 @@
           });
         }
       } else {
-        // DISCUSSION / MEETING MODE: No presentation video shared (camera grid / verbal lecture)
-        // 1. Ensure Slide 1 gets an initial snapshot if not yet committed
         if (!committedLuma) {
           const frame = await sampleCurrentFrame({ video: null, allowFallback: true });
           if (frame && frame.luma && epoch === captureEpoch && !isPaused) {
@@ -326,8 +313,6 @@
           return;
         }
 
-        // 2. Adaptive Chapter Segmentation: Every 5 mins of continuous discussion with spoken content,
-        // create a fresh segment milestone with an updated call snapshot
         const DISCUSSION_CHAPTER_INTERVAL_MS = 5 * 60 * 1000;
         if (now - lastSlideCommitTime >= DISCUSSION_CHAPTER_INTERVAL_MS && slideWordCount >= 180) {
           const frame = await sampleCurrentFrame({ video: null, allowFallback: true });
@@ -960,6 +945,9 @@
           <form data-entry-page="editor">
             <blockquote class="recording-entry-passage" aria-label="Selected passage" hidden></blockquote>
             <textarea rows="3"></textarea>
+            <p id="jotdown-recording-entry-hint" class="recording-entry-hint" hidden>
+              In <strong>Live Preview</strong>, highlight transcript text, right-click the selection, and choose <strong>Add Note</strong> or <strong>Bookmark</strong>.
+            </p>
             <p class="recording-entry-error" role="alert" hidden></p>
             <div class="modal-actions">
               <button type="button" class="modal-btn-cancel">Cancel</button>
@@ -1128,6 +1116,7 @@
     const editor = popup.querySelector('[data-entry-page="editor"]');
     const passage = editor.querySelector(".recording-entry-passage");
     const textarea = editor.querySelector("textarea");
+    const hint = editor.querySelector(".recording-entry-hint");
     const [cancel, submit] = editor.querySelectorAll("button");
     const editorError = editor.querySelector("[role=alert]");
     const list = popup.querySelector(".recording-entry-list");
@@ -1260,6 +1249,9 @@
       showPage("editor", entry ? `Edit ${label}` : heading, moment);
       passage.hidden = !selection;
       passage.textContent = selection?.highlight.text ?? "";
+      hint.hidden = !newMoment;
+      if (newMoment) textarea.setAttribute("aria-describedby", hint.id);
+      else textarea.removeAttribute("aria-describedby");
       editorError.hidden = true;
       textarea.value = entry?.text || "";
       submit.disabled = isNote && !textarea.value.trim();
@@ -1576,7 +1568,6 @@
       const finalLectureId = activeLectureId;
       const finalDuration = formatElapsed();
 
-      // Flush a recently stabilized final slide (e.g. last slide before stopping or hanging up)
       if (candidateLuma && Date.now() - candidateSince >= 1000) {
         const finalFrame = await sampleCurrentFrame({ allowFallback: false }).catch(() => null);
         if (finalFrame && finalFrame.luma) {
@@ -1708,7 +1699,6 @@
     renderPill();
   }
 
-  // Extension runtime wiring
   if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
     chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (message.action === "TRANSCRIPTION_FAILURE") {
@@ -1757,7 +1747,6 @@
     // Always start the Anti-Forgot Meet call watcher independently (never blocked if GET_TAB_ID wakes service worker late)
     meetPrompt.startMeetJoinWatcher();
 
-    // Restore active capture if this tab was reloaded mid-session
     chrome.runtime.sendMessage({ action: "GET_TAB_ID" }, (res) => {
       if (chrome.runtime.lastError) return;
       myTabId = res?.tabId ?? null;
@@ -1789,7 +1778,6 @@
               capturePausedMs = result.capturePausedMs ?? 0;
               captureEpoch = result.captureEpoch ?? 0;
               if (savedRoom && currentRoom !== savedRoom) {
-                // Tab navigated out of the Meet room (e.g. meet.google.com/home) -> auto-finish & open Dashboard!
                 void saveCaptureAndOpenReview(result.activeLectureId, formatElapsed());
                 return;
               }

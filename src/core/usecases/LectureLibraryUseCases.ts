@@ -1,25 +1,26 @@
-// Hexagonal Core — Application Use Cases for Library, Bookmarks, Folders, Appearance & Backups
-
 import type {
   Appearance,
   Bookmark,
   JotDownSnapshot,
   Lecture,
-  LibraryFolder,
   LocalAiModelId,
   QuickNote,
   WhisperMode,
 } from "../domain/lecture.ts";
 import type { CaptureSettingsPort } from "../ports/CaptureSettingsPort.ts";
-import type { BackupPayload, LectureRepositoryPort } from "../ports/LectureRepositoryPort.ts";
+import type { LectureRepositoryPort, SlideRecording } from "../ports/LectureRepositoryPort.ts";
+import type { BackupPayload } from "../domain/libraryBackup.ts";
+import { applyLibraryCommand, type LibraryCommand } from "../domain/libraryOrganization.ts";
 
 export class LectureLibraryUseCases {
   private readonly repo: LectureRepositoryPort;
   private readonly captureSettings: CaptureSettingsPort;
+  private readonly createDeletionId: () => string;
 
-  constructor(repo: LectureRepositoryPort, captureSettings: CaptureSettingsPort) {
+  constructor(repo: LectureRepositoryPort, captureSettings: CaptureSettingsPort, createDeletionId: () => string) {
     this.repo = repo;
     this.captureSettings = captureSettings;
+    this.createDeletionId = createDeletionId;
   }
 
   loadWorkspace(legacyStorageKey: string): Promise<JotDownSnapshot> {
@@ -30,8 +31,18 @@ export class LectureLibraryUseCases {
     return this.repo.readSnapshot(options);
   }
 
-  syncLectures(lectures: Lecture[]): Promise<void> {
-    return this.repo.syncLectures(lectures);
+  async saveSharedLecture(lecture: Lecture): Promise<Lecture> {
+    const saved = await this.repo.insertSharedLecture(lecture);
+    this.repo.broadcastSync("lecture-received");
+    return saved;
+  }
+
+  async changeLibrary(command: LibraryCommand, activeCaptureId: string | null) {
+    const changes = await this.repo.editLibrary((records) =>
+      applyLibraryCommand(records, command, activeCaptureId, new Date(), this.createDeletionId),
+    );
+    if (changes) this.repo.broadcastSync("library-changed");
+    return changes;
   }
 
   saveSlidePolish(lectureId: string, slideId: string, polished: string): Promise<void> {
@@ -46,6 +57,10 @@ export class LectureLibraryUseCases {
     return this.repo.saveSlideQuickNote(lectureId, slideId, note);
   }
 
+  editSlideQuickNote(lectureId: string, slideId: string, noteId: string, text: string | null): Promise<boolean> {
+    return this.repo.editSlideQuickNote(lectureId, slideId, noteId, text);
+  }
+
   saveBookmark(bookmark: Bookmark): Promise<void> {
     return this.repo.putBookmark(bookmark);
   }
@@ -56,10 +71,6 @@ export class LectureLibraryUseCases {
 
   updateBookmarkNote(id: string, note: string): Promise<boolean> {
     return this.repo.updateBookmarkNote(id, note);
-  }
-
-  syncFolders(folders: LibraryFolder[]): Promise<void> {
-    return this.repo.syncFolders(folders);
   }
 
   saveLectureAppearance(lectureId: string, appearance: Appearance): Promise<void> {
@@ -78,12 +89,14 @@ export class LectureLibraryUseCases {
     return this.repo.getLectureAudioSlideIds(lectureId);
   }
 
-  exportBackup(): Promise<string> {
-    return this.repo.exportBackupJson();
+  getSlideRecording(slideId: string): Promise<SlideRecording | undefined> {
+    return this.repo.getSlideRecording(slideId);
   }
 
-  restoreBackup(data: BackupPayload): Promise<JotDownSnapshot> {
-    return this.repo.importBackupJson(data);
+  async restoreBackup(data: BackupPayload): Promise<JotDownSnapshot> {
+    const snapshot = await this.repo.restoreBackup(data);
+    this.repo.broadcastSync("import-backup");
+    return snapshot;
   }
 
   broadcastSync(reason?: string): void {

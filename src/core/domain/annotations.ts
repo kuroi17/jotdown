@@ -1,5 +1,3 @@
-// Hexagonal Core — Pure Annotation & Timestamp Domain Rules
-
 import {
   getSlideQuickNotes,
   type Bookmark,
@@ -7,6 +5,9 @@ import {
   type Lecture,
   type Slide,
 } from "./lecture.ts";
+import { timestampSeconds } from "./timestamps.ts";
+
+export { timestampSeconds };
 
 type AnnotationMoment = {
   key: string;
@@ -35,11 +36,6 @@ export type SavedAnnotation = AnnotationMoment & (
 export type AnnotationKind = SavedAnnotation["kind"];
 
 export const annotationLabel = { note: "Quick Note", bookmark: "Bookmark" } as const;
-
-export function timestampSeconds(value?: string): number | null {
-  if (!value || !/^\d+(?::[0-5]?\d){1,2}$/.test(value)) return null;
-  return value.split(":").reduce((seconds, part) => seconds * 60 + Number(part), 0);
-}
 
 export function bookmarkAnnotationKey(id: string): string {
   return `bookmark:${id}`;

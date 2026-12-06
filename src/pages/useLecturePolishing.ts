@@ -84,10 +84,12 @@ export function useLecturePolishing(options: {
             ? `Auto-verifying Taglish audio (Slide ${target.number} · ${index + 1}/${verifyTotal})…`
             : `Preparing Whisper Base for Slide ${target.number}…`, automatic ? Math.round(index / verifyTotal * 100) : 4);
           try {
-            const result = await jotdownApp.audio.transcribeSlideAudio(target.id, target.number,
-              (update) => report(update.message, update.progress), signal);
-            signal.throwIfAborted();
-            const transcript = await jotdownApp.audio.saveWhisperComparison(lectureId, target.id, result.text);
+            const { transcript } = await jotdownApp.audio.verifySlideAudio({
+              lectureId,
+              slide: target,
+              onProgress: (update) => report(update.message, update.progress),
+              signal,
+            });
             if (transcript) job.verified.set(target.id, transcript);
           } catch (error) {
             if (signal.aborted || !automatic) throw error;

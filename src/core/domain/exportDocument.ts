@@ -1,5 +1,3 @@
-// Hexagonal Core — Pure Lecture & Library Export Document Serializers
-
 import {
   cleanPolishedHtml,
   formatSlideHeading,
@@ -51,7 +49,7 @@ export function exportModeSuffix(mode: ExportMode): string {
   return "";
 }
 
-function getSlideBookmarks(lectureId: string, slideId: string, bookmarks?: Bookmark[]): Bookmark[] {
+export function getSlideBookmarks(lectureId: string, slideId: string, bookmarks?: Bookmark[]): Bookmark[] {
   if (!bookmarks || bookmarks.length === 0) return [];
   return bookmarks.filter((b) => b.lectureId === lectureId && b.slideId === slideId);
 }

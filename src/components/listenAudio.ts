@@ -1,6 +1,6 @@
-import type { SlideAudioRecord } from "../db/jotdownDb";
+import type { SlideRecording } from "../core/ports/LectureRepositoryPort";
 
-export async function decodeSlideRecording(context: AudioContext, record: SlideAudioRecord) {
+export async function decodeSlideRecording(context: AudioContext, record: SlideRecording) {
   // Recording can stop and restart on the same slide. Each stored blob is a complete recording.
   const parts = await Promise.all(record.chunks.filter(chunk => chunk.size > 0).map(async chunk =>
     context.decodeAudioData(await chunk.arrayBuffer())

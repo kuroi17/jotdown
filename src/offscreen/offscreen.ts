@@ -1,6 +1,10 @@
-import { getSlideAudio, saveSlideAudioBlob, type LocalAiModelId, type WhisperMode } from "../db/jotdownDb";
+import { getSlideAudio, saveSlideAudioBlob } from "../db/jotdownDb";
+import type { LocalAiModelId, WhisperMode } from "../core/domain/lecture";
+import type { RuntimeAction, RuntimeMessage, RuntimeResponse } from "../extension/messages";
 import { cancelLocalPolish, polishSlideLocally } from "../ai/localPolisher";
-import { isWhisperHallucination, transcribeSamplesLocally } from "../ai/localWhisper";
+import { transcribeSamplesLocally } from "../ai/localWhisper";
+import { cleanWhisperOutput, isWhisperHallucination } from "../core/domain/captionQuality";
+import { canPolishLiveAudio, canVerifyLiveAudio } from "../core/domain/captureAudio";
 
 const SAMPLE_RATE = 16000;
 const MIN_RMS_THRESHOLD = 0.009;
@@ -19,7 +23,6 @@ let recorderPausedMs = 0;
 let recordedSlideSeconds = 0;
 const pendingAudioWrites = new Set<Promise<void>>();
 
-// Session state
 let sessionAttached = false;
 let currentLectureId: string | null = null;
 let currentLectureTitle = "";
@@ -41,7 +44,9 @@ let slideProcessQueue: PendingSlideJob[] = [];
 let isDrainingSlideQueue = false;
 let activeSlideJob: AbortController | null = null;
 
-declare const chrome: any;
+type TabAudioConstraints = MediaTrackConstraints & {
+  mandatory: { chromeMediaSource: "tab"; chromeMediaSourceId: string };
+};
 
 async function detectDevice(): Promise<"webgpu" | "wasm"> {
   if (detectedDevice) return detectedDevice;
@@ -61,18 +66,12 @@ async function detectDevice(): Promise<"webgpu" | "wasm"> {
   return "wasm";
 }
 
-function cleanWhisperText(raw: string): string {
-  return (raw || "")
-    .replace(/\[(?:BLANK_AUDIO|MUSIC|APPLAUSE|LAUGHTER|INAUDIBLE|SILENCE)\]/gi, " ")
-    .replace(/\((?:music|applause|laughter|silence|inaudible|speaking[^)]*)\)/gi, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function sendBg(payload: Record<string, unknown>): Promise<any> {
+function sendBg<Action extends RuntimeAction>(
+  payload: { action: Action } & RuntimeMessage<Action>,
+): Promise<RuntimeResponse<Action> | null> {
   return new Promise((resolve) => {
     try {
-      chrome.runtime.sendMessage(payload, (res: any) => {
+      chrome.runtime.sendMessage<Action>(payload, (res) => {
         if (chrome.runtime.lastError) {
           resolve(null);
           return;
@@ -128,8 +127,7 @@ function computeRms(samples: Float32Array): number {
 
 function enqueueSlideAutoProcess(job: PendingSlideJob) {
   // Process completed slides sequentially while Meet captions continue on the active slide.
-  if (!sessionAttached || activeWhisperMode === "off" || activeWhisperMode === "post") return;
-  if (job.durationSec < 2) return;
+  if (!sessionAttached || !canVerifyLiveAudio(activeWhisperMode, job.durationSec)) return;
   if (slideProcessQueue.length >= 30) return;
   if (slideProcessQueue.some((existing) => existing.slideId === job.slideId)) return;
   slideProcessQueue.push(job);
@@ -155,11 +153,10 @@ async function drainSlideQueue() {
         signal.throwIfAborted();
         if (!samples || computeRms(samples) < MIN_RMS_THRESHOLD) continue;
 
-        // Offload Whisper inference to dedicated Web Worker so offscreen playback/recording never stutters
         const result = await transcribeSamplesLocally(samples, undefined, undefined, signal);
 
         signal.throwIfAborted();
-        const text = cleanWhisperText(result?.text || "");
+        const text = cleanWhisperOutput(result?.text || "");
         if (isWhisperHallucination(text)) continue;
 
         const applyRes = await sendBg({
@@ -181,24 +178,16 @@ async function drainSlideQueue() {
           throw new Error("Could not save the transcription comparison.");
         }
 
-        // Option A: On WebGPU, immediately polish the completed slide in the background using lean Local LLM
-        // so almost all slides are already Taglish-verified AND AI-polished when the student clicks Stop & Review!
         const device = await detectDevice();
         signal.throwIfAborted();
-        if (
-          applyRes?.status === "saved" &&
-          device === "webgpu" &&
-          !livePolishDisabled &&
-          sessionAttached &&
-          slideProcessQueue.length <= 3
-        ) {
+        if (canPolishLiveAudio(device, applyRes?.status === "saved", !livePolishDisabled && sessionAttached, slideProcessQueue.length)) {
           try {
             const polished = await polishSlideLocally({
               modelId: activeAiModel,
-              slideNumber: applyRes.slideNumber || 1,
-              slideTitle: applyRes.slideTitle || "Slide",
-              lectureTitle: applyRes.lectureTitle || currentLectureTitle,
-              rawTranscript: applyRes.rawTranscript || text,
+              slideNumber: applyRes!.slideNumber || 1,
+              slideTitle: applyRes!.slideTitle || "Slide",
+              lectureTitle: applyRes!.lectureTitle || currentLectureTitle,
+              rawTranscript: applyRes!.rawTranscript || text,
             }, undefined, signal);
             signal.throwIfAborted();
             if (polished?.html) {
@@ -321,7 +310,7 @@ function startSlideRecorder(slideId: string | null) {
   }
 }
 
-function setCapturePauseState(lectureId: string, paused: boolean, epoch: number) {
+function setCapturePauseState(lectureId: string | null | undefined, paused: boolean, epoch: number) {
   if (!sessionAttached || currentLectureId !== lectureId || epoch < captureEpoch) return;
   if (epoch !== captureEpoch || paused) activeSlideJob?.abort();
   captureEpoch = epoch;
@@ -353,7 +342,7 @@ async function primeAudioStream(streamId: string, whisperMode: WhisperMode = "au
           chromeMediaSource: "tab",
           chromeMediaSourceId: streamId,
         },
-      } as any,
+      } as TabAudioConstraints,
       video: false,
     });
 
@@ -403,7 +392,6 @@ async function attachSession(
   slideProcessQueue = [];
   recordedSlideSeconds = 0;
 
-  // Start lightweight per-slide Opus recording immediately (if we already have Slide 1 id)
   if (currentSlideId) {
     startSlideRecorder(currentSlideId);
   }
@@ -441,7 +429,7 @@ async function stopAudioCapture() {
 }
 
 chrome.runtime.onMessage.addListener(
-  (message: any, sender: any, sendResponse: (res?: any) => void) => {
+  (message, sender, sendResponse) => {
     if (message.action === "SET_CAPTURE_PAUSED" && message.paused === true &&
         sender.tab && message.captureEpoch === captureEpoch) {
       // Pause audio immediately while the background saves captions already received.
@@ -497,7 +485,7 @@ chrome.runtime.onMessage.addListener(
     }
 
     if (message.action === "OFFSCREEN_ENQUEUE_SAVED_SLIDE") {
-      (async () => {
+      (async (): Promise<RuntimeResponse<"OFFSCREEN_ENQUEUE_SAVED_SLIDE">> => {
         const { lectureId, slideId, durationSec, whisperMode, aiModel, lectureTitle } = message;
         if (!lectureId || !slideId) return { status: "ignored" };
         const rec = await getSlideAudio(slideId);
@@ -538,7 +526,6 @@ chrome.runtime.onMessage.addListener(
       if (sessionAttached && nextSlideId && nextSlideId !== currentSlideId) {
         currentSlideId = nextSlideId;
         recordedSlideSeconds = 0;
-        // Flush previous slide's audio clip -> save to IndexedDB + auto-run Taglish Whisper & Local AI Polish
         void stopSlideRecorder({ autoProcess: true });
         startSlideRecorder(nextSlideId);
         sendResponse({ status: "updated" });

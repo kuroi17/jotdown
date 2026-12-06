@@ -1,5 +1,3 @@
-// Driven Adapter — Local WebGPU/WASM AI Web Worker implementation of AiPolisherPort
-
 import type { LocalAiModelId } from "../../core/domain/lecture";
 import type {
   AiPolisherPort,

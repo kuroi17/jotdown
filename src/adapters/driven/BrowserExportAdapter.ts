@@ -1,5 +1,3 @@
-// Driven Adapter — Browser Blob download & Print/PDF delivery implementation of ExportPort
-
 import {
   cleanPolishedHtml,
   formatSlideHeading,
@@ -13,7 +11,7 @@ import {
   type LectureExportOptions,
 } from "../../core/domain/exportDocument";
 import type { ExportPort } from "../../core/ports/ExportPort";
-import { printLecturePdf } from "../../pages/lectureExport";
+import { printLecturePdf } from "./printLecturePdf";
 
 export class BrowserExportAdapter implements ExportPort {
   downloadFile(filename: string, mimeType: string, content: string): void {

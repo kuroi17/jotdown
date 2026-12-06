@@ -1,34 +1,38 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Lecture, LibraryFolder } from "../data";
-import BackButton from "./BackButton";
-import { ConfirmationDialog } from "./DeleteConfirmation";
-import MyLectureRequests, { type LectureRequest } from "./MyLectureRequests";
-import type { Toast } from "./feedback";
+import {
+  createSharedSpaceSession,
+  loadHistory,
+  loadOrCreateSpaceCode,
+  loadRequests,
+  loadSavedPeerName,
+  saveHistory,
+  savePeerName,
+  saveRequests,
+  type SharedHistoryEntry,
+} from "../composition/sharedSpace";
+import type { ShareScope } from "../core/domain/lecture";
 import {
   estimateLectureShareSize,
-  formatBytes,
-  loadOrCreateSpaceCode,
-  loadSavedPeerName,
+  getLectureShareItems,
+  matchRequestedLecture,
   normalizeSpaceCode,
-  savePeerName,
-  SharedSpacePeerManager,
   summarizeLectureForCatalog,
-  type ConnectedPeer,
-  type IncomingLectureRequest,
-  type ReceivedLectureTransfer,
-  type ShareScope,
-  type TransferProgress,
-} from "../p2p/sharedSpacePeer";
-
-type SharedHistoryEntry = {
-  id: string;
-  direction: "received" | "sent";
-  title: string;
-  peerName: string;
-  lectureId?: string;
-  timestamp: number;
-  sizeLabel: string;
-};
+  type LectureRequest,
+} from "../core/domain/lectureSharing";
+import type {
+  ConnectedPeer,
+  IncomingLectureRequest,
+  ReceivedLectureTransfer,
+  TransferProgress,
+} from "../core/ports/PeerTransferPort";
+import BackButton from "./BackButton";
+import { ConfirmationDialog } from "./DeleteConfirmation";
+import MyLectureRequests from "./MyLectureRequests";
+import type { Toast } from "./feedback";
+import { Card } from "./sharedSpace/Card";
+import { ReceiveLecture } from "./sharedSpace/ReceiveLecture";
+import { inset, muted, panel, primary, row, secondary, stack, tint, transferPage } from "./sharedSpace/styles";
 
 type RequestConfirmation =
   | { kind: "decline"; request: IncomingLectureRequest }
@@ -39,28 +43,13 @@ type Props = {
   folders: LibraryFolder[];
   onLibrary: () => void;
   onOpenLecture: (lectureId: string) => void;
-  onReceiveLecture: (lecture: Lecture, fromName: string) => void;
+  onReceiveLecture: (lecture: Lecture, fromName: string) => Promise<void>;
   toast: (toast: Toast) => void;
-  onIncomingCountChange?: (count: number) => void;
 };
 
-const HISTORY_STORAGE_KEY = "jotdown-shared-space-history-v1";
-const REQUESTS_STORAGE_KEY = "jotdown-shared-space-requests-v1";
 const incomingRequestPageSize = 5;
 const defaultMessage = "I missed part of today's lecture. Could you share it?";
-const files = ["Lecture slides", "Raw transcript", "Personal notes", "AI-polished notes"];
 
-const panel = "rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 lg:p-7";
-const tint = "bg-[color-mix(in_srgb,var(--violet)_7%,var(--surface))]";
-const inset = panel + " " + tint;
-const muted = "text-sm leading-relaxed text-[var(--muted)]";
-const row = "flex flex-wrap items-center justify-between gap-2";
-const stack = "flex flex-col gap-4";
-const transferPage = "mt-4 grid w-full gap-4 md:grid-cols-2";
-const secondary =
-  "min-h-12 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-5 py-2.5 text-sm font-semibold hover:border-[var(--violet)] disabled:opacity-50";
-const primary =
-  "min-h-12 rounded-lg bg-[var(--violet)] px-6 py-2.5 text-sm font-semibold text-white shadow-md hover:bg-[var(--violet-dark)] disabled:opacity-50";
 const link = "text-xs font-semibold text-[var(--violet)] hover:underline disabled:opacity-50";
 const field =
   "mt-2 block min-h-12 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-base text-[var(--navy)]";
@@ -72,35 +61,10 @@ function formatCountdown(seconds: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-function loadHistory(): SharedHistoryEntry[] {
-  try {
-    const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.slice(0, 12) : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveHistory(entries: SharedHistoryEntry[]) {
-  try {
-    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(entries.slice(0, 12)));
-  } catch {
-    // ignore
-  }
-}
-
-function loadRequests(): LectureRequest[] {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(REQUESTS_STORAGE_KEY) ?? "[]");
-    if (Array.isArray(parsed)) return parsed.filter(request =>
-      typeof request?.id === "string" && Number.isFinite(new Date(request.sentAt).getTime())
-    );
-  } catch {
-    // Storage may be unavailable.
-  }
-  return [];
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 function formatShortTime(ts: number): string {
@@ -110,28 +74,6 @@ function formatShortTime(ts: number): string {
   return new Date(ts).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
-function Card({
-  title,
-  extra,
-  children,
-  className = "",
-}: {
-  title: string;
-  extra?: ReactNode;
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <section className={panel + " " + className}>
-      <header className={row + " mb-3"}>
-        <h3 className="text-xl font-bold">{title}</h3>
-        {extra}
-      </header>
-      {children}
-    </section>
-  );
-}
-
 export default function SharedSpace({
   lectures,
   folders,
@@ -139,7 +81,6 @@ export default function SharedSpace({
   onOpenLecture,
   onReceiveLecture,
   toast,
-  onIncomingCountChange,
 }: Props) {
   const [peerName, setPeerName] = useState<string>(() => loadSavedPeerName());
   const [spaceCode, setSpaceCode] = useState<string>(() => loadOrCreateSpaceCode());
@@ -152,7 +93,6 @@ export default function SharedSpace({
   const [transferProgress, setTransferProgress] = useState<TransferProgress | null>(null);
   const [history, setHistory] = useState<SharedHistoryEntry[]>(() => loadHistory());
 
-  // Mode & Request flow state
   const [mode, setMode] = useState<"request" | "send" | "receive">("request");
   const [requests, setRequests] = useState<LectureRequest[]>(loadRequests);
   const [selectedPeerId, setSelectedPeerId] = useState<string>("");
@@ -160,7 +100,6 @@ export default function SharedSpace({
   const [reqCustomTitle, setReqCustomTitle] = useState<string>("");
   const [message, setMessage] = useState(defaultMessage);
 
-  // Send flow state (Student A - Sender)
   const [activeIncomingReqId, setActiveIncomingReqId] = useState<string | null>(null);
   const [sendLectureId, setSendLectureId] = useState<string>("");
   const [full, setFull] = useState(false);
@@ -179,21 +118,19 @@ export default function SharedSpace({
     durationMs: number;
   } | null>(null);
 
-  // Receiver Passcode Input state (Student B - Receiver)
   const [receiverCodeInput, setReceiverCodeInput] = useState("");
   const [receivePreview, setReceivePreview] = useState<ReceivedLectureTransfer | null>(null);
   const [receiveReceipt, setReceiveReceipt] = useState<ReceivedLectureTransfer | null>(null);
   const [receiverCodeBusy, setReceiverCodeBusy] = useState(false);
   const [receiverCodeFeedback, setReceiverCodeFeedback] = useState("");
 
-  // Pairing & Preview Dialog state
   const [detail, setDetail] = useState<"pair" | "history" | null>(null);
   const [joinCodeInput, setJoinCodeInput] = useState("");
   const [joinBusy, setJoinBusy] = useState(false);
   const [joinFeedback, setJoinFeedback] = useState("");
 
   const dialog = useRef<HTMLDialogElement>(null);
-  const managerRef = useRef<SharedSpacePeerManager | null>(null);
+  const sessionRef = useRef<ReturnType<typeof createSharedSpaceSession> | null>(null);
   const onReceiveLectureRef = useRef(onReceiveLecture);
   const lastClaimRef = useRef("");
   const shareScroll = useRef(0);
@@ -209,12 +146,12 @@ export default function SharedSpace({
   }, [offer]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(REQUESTS_STORAGE_KEY, JSON.stringify(requests));
-    } catch {
-      // Keep the current session usable if storage is unavailable.
-    }
+    saveRequests(requests);
   }, [requests]);
+
+  useEffect(() => {
+    saveHistory(history);
+  }, [history]);
 
   useEffect(() => {
     onReceiveLectureRef.current = onReceiveLecture;
@@ -237,9 +174,8 @@ export default function SharedSpace({
     [lectures, folderNameById],
   );
 
-  // Boot PeerJS WebRTC manager once on mount
   useEffect(() => {
-    const mgr = new SharedSpacePeerManager(peerName, spaceCode, localCatalog, {
+    const session = createSharedSpaceSession(peerName, spaceCode, localCatalog, {
       onStatusChange: (status, msg) => {
         setConnStatus(status);
         if (msg) setStatusNotice(msg);
@@ -280,29 +216,26 @@ export default function SharedSpace({
           setReceivePreview(transfer);
           return;
         }
-        saveReceivedTransfer(transfer);
-        updatePendingRequest(transfer.requestId, { status: "Approved", lectureId: transfer.lecture.id });
-        setStatusNotice("");
+        const requestId = transfer.requestId;
+        void saveReceivedTransfer(transfer).then((saved) => {
+          if (!saved) return;
+          updatePendingRequest(requestId, { status: "Approved", lectureId: transfer.lecture.id });
+          setStatusNotice("");
+        });
       },
       onTransferAck: () => {
-        // Silent verification
       },
     });
-    managerRef.current = mgr;
+    sessionRef.current = session;
     return () => {
-      mgr.destroy();
-      managerRef.current = null;
+      session.manager.destroy();
+      sessionRef.current = null;
     };
   }, []);
 
-  // Push updated local catalog / display name to connected classmates
   useEffect(() => {
-    managerRef.current?.updateLocalIdentity(peerName, localCatalog);
+    sessionRef.current?.manager.updateLocalIdentity(peerName, localCatalog);
   }, [peerName, localCatalog]);
-
-  useEffect(() => {
-    onIncomingCountChange?.(incomingRequests.length);
-  }, [incomingRequests.length, onIncomingCountChange]);
 
   useEffect(() => {
     if (detail) dialog.current?.showModal();
@@ -328,7 +261,6 @@ export default function SharedSpace({
     return () => window.clearTimeout(timer);
   }, [receiverCodeBusy, receivingPercent]);
 
-  // Keep selected peers and lecture dropdowns valid
   useEffect(() => {
     if (connectedPeers.length > 0) {
       if (!selectedPeerId || !connectedPeers.some((p) => p.peerId === selectedPeerId)) {
@@ -362,21 +294,11 @@ export default function SharedSpace({
   const shownIncomingRequests = incomingRequests.slice(0, incomingRequestLimit);
   const requester = connectedPeers.find((peer) => peer.peerId === selectedRequest?.fromPeerId);
   const selectedSendLecture = selectedRequest
-    ? matchRequestedLecture(selectedRequest)
+    ? matchRequestedLecture(lectures, selectedRequest)
     : lectures.find((lecture) => lecture.id === sendLectureId) ?? lectures[0];
 
-  function matchRequestedLecture(request: IncomingLectureRequest) {
-    const normalize = (title: string) => title.trim().replace(/\s+/g, " ").toLowerCase();
-    const matches = lectures.filter((lecture) =>
-      request.lectureId
-        ? lecture.id === request.lectureId
-        : normalize(lecture.title) === normalize(request.lectureTitle),
-    );
-    return matches.length === 1 ? matches[0] : undefined;
-  }
-
   const shareScope: ShareScope = full ? "full" : "raw";
-  const items = full ? files : files.slice(0, 2);
+  const items = getLectureShareItems(shareScope);
 
   const rawSizeStats = useMemo(
     () => (selectedSendLecture ? estimateLectureShareSize(selectedSendLecture, "raw") : null),
@@ -406,7 +328,7 @@ export default function SharedSpace({
     }
     setJoinBusy(true);
     setJoinFeedback("");
-    const res = await managerRef.current?.connectToCode(cleaned);
+    const res = await sessionRef.current?.manager.connectToCode(cleaned);
     setJoinBusy(false);
     if (res?.ok && res.peerId) {
       setSelectedPeerId(res.peerId);
@@ -419,29 +341,31 @@ export default function SharedSpace({
     }
   }
 
-  function saveReceivedTransfer(transfer: ReceivedLectureTransfer) {
-    onReceiveLectureRef.current(transfer.lecture, transfer.fromName);
-    setHistory((prev) => {
-      const entry: SharedHistoryEntry = {
-        id: transfer.transferId,
-        direction: "received",
-        title: transfer.lecture.title,
-        peerName: transfer.fromName,
-        lectureId: transfer.lecture.id,
-        timestamp: Date.now(),
-        sizeLabel: formatBytes(transfer.totalBytes),
-      };
-      const next = [entry, ...prev].slice(0, 12);
-      saveHistory(next);
-      return next;
-    });
+  async function saveReceivedTransfer(transfer: ReceivedLectureTransfer) {
+    try {
+      await onReceiveLectureRef.current(transfer.lecture, transfer.fromName);
+    } catch {
+      toast({ message: "Could not save the received lecture." });
+      return false;
+    }
+    const entry: SharedHistoryEntry = {
+      id: transfer.transferId,
+      direction: "received",
+      title: transfer.lecture.title,
+      peerName: transfer.fromName,
+      lectureId: transfer.lecture.id,
+      timestamp: Date.now(),
+      sizeLabel: formatBytes(transfer.totalBytes),
+    };
+    setHistory((prev) => [entry, ...prev.filter(({ id }) => id !== entry.id)].slice(0, 12));
+    return true;
   }
 
-  function saveReceivePreview() {
+  async function saveReceivePreview() {
     if (!receivePreview) return;
-    saveReceivedTransfer(receivePreview);
+    if (!await saveReceivedTransfer(receivePreview)) return;
     setReceiveReceipt(receivePreview);
-    setReceivePreview(null);
+    setReceivePreview((current) => current?.transferId === receivePreview.transferId ? null : current);
     setReceiverCodeInput("");
   }
 
@@ -453,7 +377,7 @@ export default function SharedSpace({
     setReceiveReceipt(null);
     setReceiverCodeFeedback("");
     setReceiverCodeBusy(true);
-    const res = await managerRef.current?.claimLecture(code);
+    const res = await sessionRef.current?.manager.claimLecture(code);
     if (!res?.ok) {
       lastClaimRef.current = "";
       setReceiverCodeBusy(false);
@@ -465,7 +389,7 @@ export default function SharedSpace({
 
   async function handleSendSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const manager = managerRef.current;
+    const manager = sessionRef.current?.manager;
     if (!selectedSendLecture || !manager || isSending || offerBusy) return;
     if (selectedRequest) {
       if (requester) await executeSendLecture(requester, selectedRequest.requestId);
@@ -493,16 +417,20 @@ export default function SharedSpace({
   }
 
   function cancelOffer() {
-    managerRef.current?.cancelOffer();
+    sessionRef.current?.manager.cancelOffer();
     setOffer(null);
   }
 
   async function executeSendLecture(recipient: ConnectedPeer, requestId?: string) {
-    if (!selectedSendLecture || !managerRef.current) return false;
+    const sharing = sessionRef.current?.sharing;
+    if (!selectedSendLecture || !sharing) return false;
     setIsSending(true);
     setStatusNotice("");
-    const res = await managerRef.current
-      .sendLecture(recipient.peerId, selectedSendLecture, shareScope, {
+    const res = await sharing
+      .sendLectureToPeer({
+        peerId: recipient.peerId,
+        lecture: selectedSendLecture,
+        scope: shareScope,
         requestId,
         note: sendNote.trim() || undefined,
       })
@@ -526,22 +454,16 @@ export default function SharedSpace({
           durationMs: res.durationMs,
         });
       }
-      setHistory((prev) => {
-        const next: SharedHistoryEntry[] = [
-          {
-            id: crypto.randomUUID(),
-            direction: "sent" as const,
-            title: selectedSendLecture.title,
-            peerName: recipient.name,
-            lectureId: selectedSendLecture.id,
-            timestamp: Date.now(),
-            sizeLabel: formatBytes(res.totalBytes),
-          },
-          ...prev,
-        ].slice(0, 12);
-        saveHistory(next);
-        return next;
-      });
+      const entry: SharedHistoryEntry = {
+        id: crypto.randomUUID(),
+        direction: "sent",
+        title: selectedSendLecture.title,
+        peerName: recipient.name,
+        lectureId: selectedSendLecture.id,
+        timestamp: Date.now(),
+        sizeLabel: formatBytes(res.totalBytes),
+      };
+      setHistory((prev) => [entry, ...prev].slice(0, 12));
     } else {
       setTransferProgress(null);
       setStatusNotice(res.error || "Failed to send lecture over WebRTC.");
@@ -551,11 +473,12 @@ export default function SharedSpace({
 
   function handleRequestSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedPeer || !managerRef.current) return;
+    const manager = sessionRef.current?.manager;
+    if (!selectedPeer || !manager) return;
     const chosenSummary = selectedPeerLectures.find((l) => l.id === reqLectureId);
     const title = chosenSummary?.title || reqCustomTitle.trim();
     if (!title) return;
-    const reqId = managerRef.current.sendLectureRequest(
+    const reqId = manager.sendLectureRequest(
       selectedPeer.peerId,
       chosenSummary?.id || "",
       title,
@@ -586,7 +509,7 @@ export default function SharedSpace({
   }
 
   function remindRequest(request: LectureRequest) {
-    if (managerRef.current?.nudgeLectureRequest(request.peerId, request.id)) {
+    if (sessionRef.current?.manager.nudgeLectureRequest(request.peerId, request.id)) {
       updatePendingRequest(request.id, { reminded: true });
       setStatusNotice(`Reminder sent to ${request.peerName}.`);
     } else {
@@ -595,7 +518,7 @@ export default function SharedSpace({
   }
 
   function cancelRequest(request: LectureRequest) {
-    if (managerRef.current?.cancelLectureRequest(request.peerId, request.id)) {
+    if (sessionRef.current?.manager.cancelLectureRequest(request.peerId, request.id)) {
       setRequests(previous => previous.filter(item => item.id !== request.id));
       setStatusNotice("Request canceled.");
     } else {
@@ -604,7 +527,7 @@ export default function SharedSpace({
   }
 
   function declineIncomingRequest(request: IncomingLectureRequest) {
-    if (!managerRef.current?.declineLectureRequest(request.fromPeerId, request.requestId, request.lectureTitle)) {
+    if (!sessionRef.current?.manager.declineLectureRequest(request.fromPeerId, request.requestId, request.lectureTitle)) {
       setStatusNotice(`Reconnect with ${request.fromName} to decline the request.`);
       return;
     }
@@ -800,7 +723,6 @@ export default function SharedSpace({
                 </button>
               </section>
             ) : offer ? (
-              /* Dedicated Passcode Page */
               <section className={panel + " space-y-4"}>
                 <div className={row}>
                   <div>
@@ -1011,7 +933,7 @@ export default function SharedSpace({
               <Card title="Pending requests" className="shared-send-requests">
                 <ul aria-label="Pending requests" tabIndex={0} className={stack + " max-h-[28rem] overflow-y-auto overscroll-contain pr-1"}>
                   {shownIncomingRequests.map((request) => {
-                    const lecture = matchRequestedLecture(request);
+                    const lecture = matchRequestedLecture(lectures, request);
                     const connected = connectedPeers.some(
                       (peer) => peer.peerId === request.fromPeerId,
                     );
@@ -1058,105 +980,21 @@ export default function SharedSpace({
           </aside>
         </div>
       ) : mode === "receive" ? (
-        <div className={transferPage}>
-          <Card title="Receive a Lecture">
-            <form className="space-y-4" onSubmit={handleReceiverPasscodeSubmit}>
-              <div className="grid gap-3">
-                <label className="block font-semibold">
-                  Six-digit passcode
-                  <input
-                    type="text"
-                    placeholder="123456"
-                    inputMode="numeric"
-                    maxLength={6}
-                    disabled={receiverCodeBusy || Boolean(receivePreview)}
-                    className="mt-2 block min-h-20 w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-4 text-center font-mono text-3xl tracking-[0.25em] text-[var(--navy)]"
-                    value={receiverCodeInput}
-                    onChange={(e) => {
-                      setReceiverCodeInput(e.target.value.replace(/\D/g, ""));
-                      setReceiverCodeFeedback("");
-                    }}
-                  />
-                </label>
-                <button
-                  type="submit"
-                  disabled={
-                    receiverCodeBusy ||
-                    receiverCodeInput.length !== 6 ||
-                    Boolean(receivePreview) ||
-                    connStatus !== "ready"
-                  }
-                  className={primary + " w-full"}
-                >
-                  {receiverCodeBusy ? "Loading lecture…" : "Check passcode"}
-                </button>
-              </div>
-              {receiverCodeFeedback && (
-                <p role="alert" className="text-sm text-red-600">
-                  {receiverCodeFeedback}
-                </p>
-              )}
-              <p className={muted}>
-                Keep JotDown open on both devices while the lecture transfers.
-              </p>
-            </form>
-          </Card>
-
-          <Card title="Lecture details">
-            {receivePreview ? (
-              <div className={stack}>
-                <div>
-                  <h4 className="break-words text-xl font-bold">{receivePreview.lecture.title}</h4>
-                  <p className={muted}>
-                    From {receivePreview.fromName} · {receivePreview.lecture.slides.length}{" "}
-                    {receivePreview.lecture.slides.length === 1 ? "slide" : "slides"}
-                  </p>
-                </div>
-                <div>
-                  <h4 className="font-semibold">Included materials</h4>
-                  <ul className="mt-2 grid gap-2 sm:grid-cols-2 md:grid-cols-1 xl:grid-cols-2">
-                    {receivePreview.includedItems.map((item) => (
-                      <li key={item} className="rounded-lg border border-[var(--line)] px-4 py-3">
-                        {item}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-                {receivePreview.note && <p className={muted}>{receivePreview.note}</p>}
-                <div>
-                  <button
-                    type="button"
-                    className={primary + " w-full"}
-                    onClick={saveReceivePreview}
-                  >
-                    Save to My Library
-                  </button>
-                </div>
-              </div>
-            ) : receiveReceipt ? (
-              <div className={stack}>
-                <p role="status" className={muted}>
-                  {receiveReceipt.lecture.title} was saved to My Library.
-                </p>
-                <div>
-                  <button
-                    type="button"
-                    className={secondary}
-                    onClick={() => onOpenLecture(receiveReceipt.lecture.id)}
-                  >
-                    Open lecture
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <p role="status" className={muted + " " + tint + " rounded-xl px-4 py-5"}>
-                {receiverCodeBusy
-                  ? "Waiting for the lecture from the sender."
-                  : "Enter a passcode to see what the sender shared."}
-              </p>
-            )}
-          </Card>
-        </div>
+        <ReceiveLecture
+          code={receiverCodeInput}
+          ready={connStatus === "ready"}
+          busy={receiverCodeBusy}
+          feedback={receiverCodeFeedback}
+          preview={receivePreview}
+          receipt={receiveReceipt}
+          onCodeChange={(code) => {
+            setReceiverCodeInput(code.replace(/\D/g, ""));
+            setReceiverCodeFeedback("");
+          }}
+          onSubmit={handleReceiverPasscodeSubmit}
+          onSave={saveReceivePreview}
+          onOpenLecture={onOpenLecture}
+        />
       ) : (
         <div className={transferPage + " items-start lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]"}>
           <Card title="Request a Lecture">

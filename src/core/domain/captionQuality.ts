@@ -1,5 +1,3 @@
-// Hexagonal Core — Deterministic Caption Quality & Whisper Silence-Hallucination Domain Rules
-
 const COMMON_SHORT_WORDS = new Set([
   "a", "i", "am", "an", "as", "at", "be", "by", "do", "go", "he", "if", "in", "is", "it",
   "me", "my", "no", "of", "on", "or", "so", "to", "up", "us", "we",
@@ -29,7 +27,7 @@ export type CaptionQualityResult = {
   reason: string;
 };
 
-export function evaluateCaptionQuality(text: string): CaptionQualityResult {
+export function evaluateCaptionQuality(text: string, threshold = 0.45): CaptionQualityResult {
   const cleaned = (text || "").replace(/\s+/g, " ").trim();
   if (!cleaned) {
     return { isGibberish: true, score: 1, reason: "empty" };
@@ -121,18 +119,22 @@ export function evaluateCaptionQuality(text: string): CaptionQualityResult {
 
   const clamped = Math.min(1, Number(score.toFixed(2)));
   return {
-    isGibberish: clamped >= 0.45,
+    isGibberish: clamped >= threshold,
     score: clamped,
     reason: reasons.join(", ") || "clean",
   };
 }
 
-export function isWhisperHallucination(raw: string): boolean {
-  const cleaned = (raw || "")
+export function cleanWhisperOutput(raw: string): string {
+  return (raw || "")
     .replace(/\[(?:BLANK_AUDIO|MUSIC|APPLAUSE|LAUGHTER|INAUDIBLE|SILENCE)\]/gi, " ")
     .replace(/\((?:music|applause|laughter|silence|inaudible|speaking[^)]*)\)/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+export function isWhisperHallucination(raw: string): boolean {
+  const cleaned = cleanWhisperOutput(raw);
   if (!cleaned || cleaned.length < 3 || /^[.\s,?!…\-–—]+$/.test(cleaned)) return true;
 
   const norm = cleaned

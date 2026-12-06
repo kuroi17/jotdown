@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { jotdownApp } from "./composition/container";
+import { jotdownApp, workspaceHost } from "./composition/container";
+import type { LibraryCommand } from "./core/domain/libraryOrganization";
 import {
   Button,
   cx,
@@ -16,7 +17,6 @@ import { useToast } from "./components/useToast";
 import SharedSpace from "./components/SharedSpace";
 import {
   defaultAppearance,
-  getSlideQuickNotes,
   type Appearance,
   type Bookmark as BookmarkType,
   type Lecture,
@@ -80,7 +80,6 @@ function App() {
   const setToast = useToast();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [libraryFolderId, setLibraryFolderId] = useState<string | null>(null);
-  const [sharedIncomingCount, setSharedIncomingCount] = useState(0);
   const openFolderId = folders.some(({ id }) => id === libraryFolderId) ? libraryFolderId : null;
   const workspaceKey = page === "library" && openFolderId ? `folder:${openFolderId}` : page;
   const workspaceView = useRef<{ page: WorkspacePage; key: string } | null>(null);
@@ -108,8 +107,6 @@ function App() {
   const hydratedRef = useRef(false);
   const liveLectureIdRef = useRef<string | null>(null);
   const isLiveCapturingRef = useRef(false);
-  const lastSyncedLectures = useRef(lectures);
-  const lastSyncedFolders = useRef(folders);
   const lastSyncedAppearance = useRef<Appearance>(defaultAppearance);
   const lastSyncedAiModel = useRef<LocalAiModelId>("Qwen2.5-0.5B-Instruct");
   const refreshTriggerRef = useRef<((immediate?: boolean) => void) | null>(null);
@@ -123,7 +120,6 @@ function App() {
     isLiveCapturingRef.current = isLiveCapturing;
   }, [isLiveCapturing]);
 
-  // Hydrate from IndexedDB (migrating legacy localStorage once if present) + subscribe to live DB updates
   useEffect(() => {
     let cancelled = false;
     let refreshSeq = 0;
@@ -138,8 +134,6 @@ function App() {
       aiModel: LocalAiModelId;
     }) => {
       if (cancelled) return;
-      lastSyncedLectures.current = snapshot.lectures;
-      lastSyncedFolders.current = snapshot.folders;
       lastSyncedAppearance.current = snapshot.appearance;
       lastSyncedAiModel.current = snapshot.aiModel;
       setLectures(snapshot.lectures);
@@ -235,8 +229,6 @@ function App() {
     }
   }, [arrivedFromCapture]);
 
-  // Request persistent storage so Chrome never evicts cached Whisper / Qwen WebGPU models,
-  // and silently pre-warm the cached Local AI model in the Web Worker so polishing feels instant.
   useEffect(() => {
     try {
       void navigator.storage?.persist?.();
@@ -246,35 +238,28 @@ function App() {
 
   // Open newly captured lecture without reloading the tab (keeps Local AI Web Worker hot in GPU memory)
   useEffect(() => {
-    if (typeof chrome === "undefined" || !chrome.runtime?.onMessage) return;
-    const onMsg = (msg: any) => {
-      if (msg?.action === "OPEN_CAPTURED_LECTURE") {
-        jotdownApp.library
-          .readSnapshot()
-          .then((snapshot) => {
-            lastSyncedLectures.current = snapshot.lectures;
-            setLectures(snapshot.lectures);
-            const targetId = msg.lectureId || snapshot.lectures[0]?.id;
-            if (targetId) {
-              const target = snapshot.lectures.find((l) => l.id === targetId);
-              rememberWorkspaceScroll();
-              setReviewParent("library");
-              setLectureId(targetId);
-              setReviewSearchTarget(undefined);
-              if (target?.slides[0]) setSlideId(target.slides[0].id);
-              setAutoFinishLectureId(targetId);
-              setPage("review");
-              setLectureSavedNotice({ lecture: target });
-            }
-          })
-          .catch(() => {});
-      }
-    };
-    chrome.runtime.onMessage.addListener(onMsg);
-    return () => chrome.runtime.onMessage.removeListener(onMsg);
+    return workspaceHost.onOpenCapturedLecture((lectureId) => {
+      jotdownApp.library
+        .readSnapshot()
+        .then((snapshot) => {
+          setLectures(snapshot.lectures);
+          const targetId = lectureId || snapshot.lectures[0]?.id;
+          if (targetId) {
+            const target = snapshot.lectures.find((l) => l.id === targetId);
+            rememberWorkspaceScroll();
+            setReviewParent("library");
+            setLectureId(targetId);
+            setReviewSearchTarget(undefined);
+            if (target?.slides[0]) setSlideId(target.slides[0].id);
+            setAutoFinishLectureId(targetId);
+            setPage("review");
+            setLectureSavedNotice({ lecture: target });
+          }
+        })
+        .catch(() => {});
+    });
   }, [rememberWorkspaceScroll]);
 
-  // Sync live capture state from Chrome Extension storage (or localStorage dev fallback)
   useEffect(() => {
     const openActiveSession = (paused: boolean, targetLectureId?: string | null) => {
       const resolvedId = targetLectureId ?? null;
@@ -288,18 +273,12 @@ function App() {
       setPage("review");
     };
 
-    if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
-      chrome.storage.local.get(
-        ["isCapturing", "isPaused", "activeLectureId"],
-        (result: Record<string, any>) => {
-          if (result.isCapturing) {
-            openActiveSession(Boolean(result.isPaused), result.activeLectureId);
-          }
-        },
-      );
+    if (workspaceHost.supportsCaptureState()) {
+      workspaceHost.readCaptureState((state) => {
+        if (state.isCapturing) openActiveSession(Boolean(state.isPaused), state.activeLectureId);
+      });
 
-      const handleChange = (changes: Record<string, { newValue?: any }>, area: string) => {
-        if (area !== "local") return;
+      return workspaceHost.onCaptureStateChange((changes) => {
         const discardedId = changes.lastDiscardedLectureId?.newValue;
         if (typeof discardedId === "string") {
           setLectures((current) => current.filter(({ id }) => id !== discardedId));
@@ -331,8 +310,7 @@ function App() {
           setIsLivePaused(Boolean(changes.isPaused.newValue));
         }
 
-        // Reliable MV3 real-time sync channel: whenever background.js writes a slide or caption,
-        // chrome.storage.onChanged fires immediately even if BroadcastChannel was dropped.
+        // Refresh on worker writes even if the database broadcast was dropped.
         if (
           changes.lastSyncAt ||
           changes.slideCount ||
@@ -341,10 +319,7 @@ function App() {
         ) {
           refreshTriggerRef.current?.();
         }
-      };
-
-      chrome.storage.onChanged?.addListener(handleChange);
-      return () => chrome.storage.onChanged?.removeListener(handleChange);
+      });
     }
 
     try {
@@ -356,34 +331,32 @@ function App() {
         }
       }
     } catch {
-      // ignore
     }
   }, [rememberWorkspaceScroll]);
 
-  // Persist each store independently to IndexedDB once hydrated
-  useEffect(() => {
-    if (!hydratedRef.current || lectures === lastSyncedLectures.current) return;
-    lastSyncedLectures.current = lectures;
-    // Never overwrite the active live-capturing lecture from the Dashboard (background.js owns its writes)
-    const toPersist =
-      isLiveCapturingRef.current && liveLectureIdRef.current
-        ? lectures.filter((l) => l.id !== liveLectureIdRef.current)
-        : lectures;
-    if (toPersist.length === 0) return;
-    jotdownApp.library
-      .syncLectures(toPersist)
-      .then(() => jotdownApp.library.broadcastSync("lectures"))
-      .catch(() => {});
-  }, [lectures]);
+  const changeLibrary = async (command: LibraryCommand) => {
+    try {
+      const changes = await jotdownApp.library.changeLibrary(command, isLiveCapturingRef.current ? liveLectureIdRef.current : null);
+      if (changes) refreshTriggerRef.current?.(true);
+      return changes;
+    } catch {
+      setToast({ message: "Could not save the library change." });
+    }
+  };
 
+  const nextAudioPurge = lectures.reduce((next, { deleted, pendingAudioDeletion }) => {
+    return deleted && pendingAudioDeletion ? Math.min(next, pendingAudioDeletion.purgeAfter) : next;
+  }, Infinity);
   useEffect(() => {
-    if (!hydratedRef.current || folders === lastSyncedFolders.current) return;
-    lastSyncedFolders.current = folders;
-    jotdownApp.library
-      .syncFolders(folders)
-      .then(() => jotdownApp.library.broadcastSync("folders"))
-      .catch(() => {});
-  }, [folders]);
+    if (!Number.isFinite(nextAudioPurge)) return;
+    const timer = window.setTimeout(() => {
+      const activeId = isLiveCapturingRef.current ? liveLectureIdRef.current : null;
+      void jotdownApp.library.changeLibrary({ kind: "purge-expired-deletions" }, activeId)
+        .then((changes) => { if (changes) refreshTriggerRef.current?.(true); })
+        .catch(() => {});
+    }, Math.max(0, nextAudioPurge - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [nextAudioPurge]);
 
   useEffect(() => {
     if (!hydratedRef.current || appearance === lastSyncedAppearance.current) return;
@@ -401,11 +374,7 @@ function App() {
       .setAiModel(aiModel)
       .then(() => jotdownApp.library.broadcastSync("aiModel"))
       .catch(() => {});
-    if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
-      chrome.runtime.sendMessage({ action: "SET_AI_MODEL", aiModel }, () => {
-        void chrome.runtime.lastError;
-      });
-    }
+    workspaceHost.setRuntimeModel(aiModel);
   }, [aiModel]);
 
   const activeLectures = useMemo(() => lectures.filter((lecture) => !lecture.deleted), [lectures]);
@@ -472,26 +441,11 @@ function App() {
           : item,
       ),
     );
-    // If editing the active live lecture, route user field edits through background.js's atomic write queue
-    // so live transcript/slide writes are never clobbered.
-    if (
-      isLiveCapturing &&
-      liveLectureId &&
-      lecture.id === liveLectureId &&
-      typeof chrome !== "undefined" &&
-      chrome.runtime?.sendMessage
-    ) {
-      chrome.runtime.sendMessage(
-        {
-          action: "UPDATE_SLIDE_FIELDS",
-          lectureId: lecture.id,
-          slideId,
-          fields,
-        },
-        () => {
-          void chrome.runtime.lastError;
-        },
-      );
+    if (typeof fields.polished === "string") {
+      void jotdownApp.library.saveSlidePolish(lecture.id, slideId, fields.polished).catch(() => {
+        setToast({ message: "Could not save the polished notes." });
+        refreshTriggerRef.current?.(true);
+      });
     }
   };
 
@@ -529,58 +483,20 @@ function App() {
     const remove = text === null;
     const success = remove ? "Quick note deleted." : "Quick note saved.";
     const failure = remove ? "Could not delete the quick note." : "Could not save the quick note.";
-    if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
-      try {
-        const result = await chrome.runtime.sendMessage({
-          action: "UPDATE_SLIDE_QUICK_NOTE",
-          lectureId,
-          slideId,
-          noteId,
-          text,
-          remove,
-        });
-        if (result?.status !== (remove ? "deleted" : "saved")) throw new Error(failure);
-        refreshTriggerRef.current?.(true);
-      } catch {
-        setToast({ message: failure });
-        return false;
-      }
+    try {
+      if (!await jotdownApp.library.editSlideQuickNote(lectureId, slideId, noteId, text)) throw new Error(failure);
+      refreshTriggerRef.current?.(true);
       setToast({ tone: "success", message: success });
       return true;
-    }
-    const targetSlide = lectures.find(({ id, deleted }) => id === lectureId && !deleted)?.slides.find(({ id }) => id === slideId);
-    if (!targetSlide || !getSlideQuickNotes(targetSlide).some(({ id }) => id === noteId)) {
+    } catch {
       setToast({ message: failure });
       return false;
     }
-    setLectures((current) =>
-      current.map((item) =>
-        item.id === lectureId && !item.deleted
-          ? {
-              ...item,
-              slides: item.slides.map((entry) => entry.id === slideId
-                ? {
-                    ...entry,
-                    quickNote: undefined,
-                    quickNotes: getSlideQuickNotes(entry).flatMap((note) =>
-                      note.id === noteId ? (text === null ? [] : [{ ...note, text }]) : [note]
-                    ),
-                  }
-                : entry),
-            }
-          : item,
-      ),
-    );
-    setToast({ tone: "success", message: success });
-    return true;
   };
 
   const notifyBookmarksChanged = () => {
     jotdownApp.library.broadcastSync("bookmarks");
-    if (typeof chrome !== "undefined" && chrome.storage?.local) {
-      const now = Date.now();
-      void chrome.storage.local.set({ lastSyncAt: now, lastEntrySyncAt: now }).catch(() => {});
-    }
+    workspaceHost.publishAnnotationChange();
   };
 
   const saveBookmark = async (bookmark: BookmarkType) => {
@@ -651,14 +567,6 @@ function App() {
   const requestStudyNoteDelete = (lectureId: string, slideId: string) =>
     setNoteToDelete({ kind: "study", lectureId, slideId });
 
-  const counts = {
-    review: 0,
-    library: activeLectures.length,
-    bookmarks: savedItems.length,
-    shared: sharedIncomingCount,
-    settings: 0,
-  };
-
   const activeNav = page === "review" ? reviewParent : page;
 
   return (
@@ -688,7 +596,6 @@ function App() {
                 >
                   <item.icon size={18} />
                   <span>{item.label}</span>
-                  {counts[item.id] > 0 && <span className="nav-count">{counts[item.id]}</span>}
                 </button>
               ))}
             </div>
@@ -779,8 +686,7 @@ function App() {
                     "Click the JotDown extension icon in your browser toolbar to start capturing a lecture.",
                 })
               }
-              onChange={setLectures}
-              onFoldersChange={setFolders}
+              onCommand={changeLibrary}
               toast={setToast}
             />
           </div>
@@ -804,16 +710,16 @@ function App() {
               toast={setToast}
               onLibrary={() => navigate("library")}
               onOpenLecture={(nextId) => openLecture(nextId)}
-              onReceiveLecture={(receivedLecture, fromName) => {
-                setLectures((prev) => [receivedLecture, ...prev]);
+              onReceiveLecture={async (receivedLecture, fromName) => {
+                const saved = await jotdownApp.library.saveSharedLecture(receivedLecture);
+                refreshTriggerRef.current?.(true);
                 setToast({
                   tone: "success",
                   message: `Received "${receivedLecture.title}" from ${fromName} — saved in My Library.`,
                   action: "Open",
-                  onAction: () => openReview(receivedLecture),
+                  onAction: () => openReview(saved),
                 });
               }}
-              onIncomingCountChange={setSharedIncomingCount}
             />
           </div>
           <div hidden={page !== "settings"}>
@@ -830,18 +736,8 @@ function App() {
               }}
               onRestore={(data) => {
                 return jotdownApp.library
-                  .restoreBackup({
-                    lectures: data.lectures,
-                    bookmarks: data.bookmarks,
-                    folders: data.folders,
-                    appearance: data.appearance,
-                    lectureAppearances: data.lectureAppearances,
-                    aiModel: data.aiModel,
-                    whisperMode: data.whisperMode,
-                  })
+                  .restoreBackup(data)
                   .then((snapshot) => {
-                    lastSyncedLectures.current = snapshot.lectures;
-                    lastSyncedFolders.current = snapshot.folders;
                     lastSyncedAppearance.current = snapshot.appearance;
                     lastSyncedAiModel.current = snapshot.aiModel;
                     setLectures(snapshot.lectures);
@@ -857,7 +753,7 @@ function App() {
                     setToast({ message: "Failed to restore backup to IndexedDB." });
                   });
               }}
-              onChange={setLectures}
+              onCommand={changeLibrary}
               toast={setToast}
             />
           </div>

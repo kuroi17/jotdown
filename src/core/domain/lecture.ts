@@ -1,6 +1,3 @@
-// Hexagonal Core — Pure Domain Entities, Value Objects & Business Rules
-// Zero framework, DOM, Chrome, IndexedDB, PeerJS, or AI runtime dependencies.
-
 export type Subject = {
   id: string;
   code: string;
@@ -22,6 +19,7 @@ export type Transcript = {
   captionEvents?: CaptionEvent[];
   captionCorrections?: CaptionCorrection[];
   source?: "meet" | "whisper-verified" | "whisper-fallback";
+  _splitOffset?: number;
 };
 
 export type HighlightedPassage = {
@@ -63,6 +61,7 @@ export type Slide = {
   quickNotes?: QuickNote[];
   theme: "violet" | "teal" | "blue" | "warm";
   imageDataUrl?: string;
+  isSetupPlaceholder?: boolean;
 };
 
 export type Lecture = {
@@ -77,6 +76,7 @@ export type Lecture = {
   slides: Slide[];
   announcement?: string;
   deleted?: boolean;
+  pendingAudioDeletion?: { id: string; purgeAfter: number };
 };
 
 export type LibraryFolder = {

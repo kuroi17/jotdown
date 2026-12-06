@@ -1,5 +1,3 @@
-// JotDown Background Module — Offscreen document lifecycle, popup capture start, and dashboard navigation
-
 async function sendOffscreenMessage(payload, retries = 3) {
   for (let i = 0; i < retries; i++) {
     try {
@@ -111,8 +109,8 @@ async function startCaptureFromPopup(tabId, subject, confirmedTitle, captureWhis
 
     await chrome.storage.session.remove("failedCaptureTabId").catch(() => {});
     const title = typeof subject === "string" ? subject.trim() : "";
-    const conflict = await findCaptureTitleConflict(title, confirmedTitle);
-    if (conflict) return conflict;
+    const availability = await captureSession.checkTitle(title, confirmedTitle);
+    if (availability.status === "duplicate") return availability;
     if (whisperMode !== "off") {
       // Captions still work when Chrome cannot provide a tab audio stream.
       await primeCaptureAudio(tabId, whisperMode).catch(() => {});
