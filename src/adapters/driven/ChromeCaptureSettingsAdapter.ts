@@ -1,8 +1,7 @@
 import type { WhisperMode } from "../../core/domain/lecture";
 import { normalizeWhisperMode } from "../../core/domain/captureAudio";
 import type { CaptureSettingsPort } from "../../core/ports/CaptureSettingsPort";
-
-declare const chrome: any;
+import type { StorageChanges } from "../../extension/chrome";
 
 export class ChromeCaptureSettingsAdapter implements CaptureSettingsPort {
   async getWhisperMode(): Promise<WhisperMode> {
@@ -24,7 +23,7 @@ export class ChromeCaptureSettingsAdapter implements CaptureSettingsPort {
     if (typeof chrome === "undefined" || !chrome.storage?.onChanged) {
       return () => {};
     }
-    const listener = (changes: Record<string, { newValue?: unknown }>, area: string) => {
+    const listener = (changes: StorageChanges, area: string) => {
       if (area === "local" && "whisperMode" in changes) {
         onChange(normalizeWhisperMode(changes.whisperMode?.newValue));
       }

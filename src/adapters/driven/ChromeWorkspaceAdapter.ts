@@ -1,19 +1,10 @@
 import type { LocalAiModelId, Transcript } from "../../core/domain/lecture";
 import type { WhisperComparisonPort } from "../../core/ports/AudioTranscriberPort";
+import type { CaptureStorage, StorageChanges } from "../../extension/chrome";
+import type { RuntimeMessage } from "../../extension/messages";
 
-declare const chrome: any;
-
-type Change<T> = { newValue?: T };
-type CaptureChanges = {
-  isCapturing?: Change<boolean>;
-  isPaused?: Change<boolean>;
-  activeLectureId?: Change<string | null>;
-  lastDiscardedLectureId?: Change<string>;
-  lastSyncAt?: Change<number>;
-  slideCount?: Change<number>;
-  wordCount?: Change<number>;
-  activeSlideId?: Change<string | null>;
-};
+type CaptureChanges = Pick<StorageChanges, "isCapturing" | "isPaused" | "activeLectureId" |
+  "lastDiscardedLectureId" | "lastSyncAt" | "slideCount" | "wordCount" | "activeSlideId">;
 
 export class ChromeWorkspaceAdapter implements WhisperComparisonPort {
   supportsMessages(): boolean {
@@ -26,7 +17,7 @@ export class ChromeWorkspaceAdapter implements WhisperComparisonPort {
 
   onOpenCapturedLecture(open: (lectureId?: string) => void): (() => void) | undefined {
     if (typeof chrome === "undefined" || !chrome.runtime?.onMessage) return;
-    const onMessage = (message?: { action?: string; lectureId?: string }) => {
+    const onMessage = (message?: RuntimeMessage) => {
       if (message?.action === "OPEN_CAPTURED_LECTURE") open(message.lectureId);
     };
     chrome.runtime.onMessage.addListener(onMessage);
@@ -34,11 +25,7 @@ export class ChromeWorkspaceAdapter implements WhisperComparisonPort {
   }
 
   readCaptureState(
-    receive: (state: {
-      isCapturing?: boolean;
-      isPaused?: boolean;
-      activeLectureId?: string | null;
-    }) => void,
+    receive: (state: Partial<Pick<CaptureStorage, "isCapturing" | "isPaused" | "activeLectureId">>) => void,
   ): void {
     chrome.storage.local.get(["isCapturing", "isPaused", "activeLectureId"], receive);
   }

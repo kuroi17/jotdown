@@ -189,9 +189,16 @@ const JotDownDB = (() => {
   async function saveSlideAudioBlob(slideId, lectureId, blob, mimeType, durationSec) {
     if (!slideId || !lectureId || !blob || blob.size === 0) return;
     const db = await open();
-    const tx = db.transaction("slideAudio", "readwrite");
+    const tx = db.transaction(["slideAudio", "lectures"], "readwrite");
     const store = tx.objectStore("slideAudio");
-    const existing = await reqToPromise(store.get(slideId));
+    const [lecture, existing] = await Promise.all([
+      reqToPromise(tx.objectStore("lectures").get(lectureId)),
+      reqToPromise(store.get(slideId)),
+    ]);
+    if (lecture?.deleted && !lecture.pendingAudioDeletion) {
+      await txDone(tx);
+      return;
+    }
     const chunks = existing && Array.isArray(existing.chunks) ? [...existing.chunks, blob] : [blob];
     store.put({
       slideId,

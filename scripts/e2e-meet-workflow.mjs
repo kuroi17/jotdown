@@ -22,6 +22,7 @@ const isLiveMode = args.includes("--live");
 const isTranscriptSplitMode = args.includes("--transcript-split");
 const isCapturePauseMode = args.includes("--capture-pause");
 const isLibraryMode = args.includes("--library");
+const isHeadless = args.includes("--headless");
 const argValue = (prefix, fallback) => {
   const hit = args.find((a) => a.startsWith(prefix));
   return hit ? hit.slice(prefix.length) : fallback;
@@ -807,11 +808,17 @@ async function runCapturePauseScenario(context, meetPage, extId) {
 
 async function runLibraryScenario(context, extId) {
   const worker = context.serviceWorkers()[0];
+  const slideId = "library-e2e-slide";
+  const audioBytes = [23, 27, 47, 51];
   const lecture = {
     id: "library-e2e", subjectId: "", folderId: null, title: "Library test lecture",
-    instructor: "", date: "2026-12-05", duration: "00:30", slideCount: 0, slides: [],
+    instructor: "", date: "2026-12-05", duration: "00:30", slideCount: 1,
+    slides: [{ id: slideId, number: 1, title: "Test slide", time: "00:00", points: [], transcript: [] }],
   };
-  await worker.evaluate((record) => JotDownDB.putLecture(record), lecture);
+  await worker.evaluate(async ({ record, slideId, audioBytes }) => {
+    await JotDownDB.putLecture(record);
+    await JotDownDB.saveSlideAudioBlob(slideId, record.id, new Blob([new Uint8Array(audioBytes)]), "audio/webm", 3);
+  }, { record: lecture, slideId, audioBytes });
   const page = await context.newPage();
   await page.goto(`chrome-extension://${extId}/index.html`);
   await page.getByRole("tab", { name: /Folders/ }).click();
@@ -840,6 +847,16 @@ async function runLibraryScenario(context, extId) {
   assert.equal((await readLecture()).folderId, folderId);
 
   await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Google Meet captions" }).click();
+  const capturePreferences = page.getByRole("dialog", { name: "Capture preferences" });
+  const whisperBackup = capturePreferences.getByRole("switch", { name: "Whisper Audio Backup" });
+  await whisperBackup.waitFor();
+  assert.equal(await whisperBackup.getAttribute("aria-checked"), "true");
+  await whisperBackup.click();
+  await page.waitForFunction(async () => (await chrome.storage.local.get("whisperMode")).whisperMode === "off");
+  await whisperBackup.click();
+  await page.waitForFunction(async () => (await chrome.storage.local.get("whisperMode")).whisperMode === "auto");
+  await capturePreferences.getByRole("button", { name: "Done", exact: true }).click();
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "Create Backup" }).click();
   const download = await downloadPromise;
@@ -855,6 +872,100 @@ async function runLibraryScenario(context, extId) {
   assert.equal((await readLecture()).title, "Restored lecture");
   assert.equal((await readLecture()).folderId, null);
   console.log("PASS: Folder creation, move, delete, Undo, and backup restore persist through the dashboard.");
+
+  await verifyRecordingDeletion({ worker, page, lecture, slideId, audioBytes, undo });
+}
+
+async function verifyRecordingDeletion({ worker, page, lecture, slideId, audioBytes, undo }) {
+  async function readAudio(id) {
+    return page.evaluate((key) => new Promise((resolve, reject) => {
+      const open = indexedDB.open("jotdown-db", 2);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        const read = db.transaction("slideAudio").objectStore("slideAudio").get(key);
+        read.onerror = () => { db.close(); reject(read.error); };
+        read.onsuccess = () => {
+          db.close();
+          const audio = read.result;
+          if (!audio) return resolve(null);
+          new Blob(audio.chunks).arrayBuffer().then((buffer) => resolve([...new Uint8Array(buffer)]), reject);
+        };
+      };
+    }), id);
+  }
+  const confirmDelete = () => page.getByRole("dialog", { name: "Delete this recording?" })
+    .getByRole("button", { name: "Delete", exact: true }).click();
+  const openLibrary = () => page.getByRole("button", { name: "My Library", exact: true }).click();
+  const openSettings = () => page.getByRole("button", { name: "Settings", exact: true }).click();
+  const openClearAll = () => page.getByRole("button", { name: "Clear all local data" }).click();
+  const recording = page.getByRole("button", { name: /Restored lecture/ });
+  const waitForAudioRemoval = (slideId) => page.waitForFunction((id) => new Promise((resolve, reject) => {
+    const open = indexedDB.open("jotdown-db", 2);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const read = db.transaction("slideAudio").objectStore("slideAudio").getKey(id);
+      read.onerror = () => { db.close(); reject(read.error); };
+      read.onsuccess = () => { db.close(); resolve(read.result === undefined); };
+    };
+  }), slideId);
+
+  await openLibrary();
+  await page.getByRole("tab", { name: /Recordings/ }).click();
+  await page.locator("article").filter({ has: recording }).getByRole("button", { name: "Actions", exact: true }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await confirmDelete();
+  await undo.waitFor();
+  await recording.waitFor({ state: "detached" });
+  assert.deepEqual(await readAudio(slideId), audioBytes);
+  await undo.click();
+  await recording.waitFor();
+  assert.deepEqual(await readAudio(slideId), audioBytes);
+
+  await openSettings();
+  await openClearAll();
+  await page.getByRole("button", { name: "Choose recordings", exact: true }).click();
+  const selection = page.getByRole("dialog", { name: "Choose recordings to delete" });
+  await selection.getByRole("checkbox", { name: /Restored lecture/ }).check();
+  await selection.getByRole("button", { name: "Delete selected (1)", exact: true }).click();
+  await confirmDelete();
+  await undo.waitFor();
+  assert.deepEqual(await readAudio(slideId), audioBytes);
+  await undo.click();
+  await openLibrary();
+  await recording.waitFor();
+  assert.deepEqual(await readAudio(slideId), audioBytes);
+
+  await openSettings();
+  await openClearAll();
+  await confirmDelete();
+  await undo.waitFor();
+  assert.deepEqual(await readAudio(slideId), audioBytes);
+  await page.getByRole("button", { name: "Dismiss notification" }).click();
+  await waitForAudioRemoval(slideId);
+  await worker.evaluate(({ slideId, lectureId }) =>
+    JotDownDB.saveSlideAudioBlob(slideId, lectureId, new Blob(["late audio"]), "audio/webm", 3),
+  { slideId, lectureId: lecture.id });
+  assert.equal(await readAudio(slideId), null);
+
+  const interruptedSlideId = "interrupted-slide";
+  await worker.evaluate(async ({ record, slideId }) => {
+    const lectureId = "interrupted-lecture";
+    await JotDownDB.putLecture({
+      ...record,
+      id: lectureId,
+      slides: [{ ...record.slides[0], id: slideId }],
+      deleted: true,
+      pendingAudioDeletion: { id: "interrupted-deletion", purgeAfter: Date.now() - 1 },
+    });
+    await JotDownDB.saveSlideAudioBlob(slideId, lectureId, new Blob(["retained audio"]), "audio/webm", 3);
+  }, { record: lecture, slideId: interruptedSlideId });
+  assert.ok(await readAudio(interruptedSlideId));
+  await page.reload();
+  await waitForAudioRemoval(interruptedSlideId);
+  console.log("PASS: Delete and Undo preserve the saved audio in both Library and Settings, and dismissal purges it.");
+  console.log("PASS: A new dashboard finishes an interrupted audio deletion after the recovery deadline.");
 }
 
 async function runSimulatedE2E() {
@@ -871,7 +982,7 @@ async function runSimulatedE2E() {
   }));
 
   const context = await chromium.launchPersistentContext(tempProfile, {
-    headless: isTranscriptSplitMode || isCapturePauseMode || isLibraryMode,
+    headless: isHeadless || isTranscriptSplitMode || isCapturePauseMode || isLibraryMode,
     executablePath,
     viewport: { width: 1280, height: 800 },
     args: [
@@ -957,6 +1068,9 @@ async function runSimulatedE2E() {
     assert(Math.abs(dashboardBounds.y - continueBounds.y) <= 1);
     await onboardingContinue.click();
     const captureSetup = setupPopup.getByRole("region", { name: "Lecture capture" });
+    const whisperSwitch = captureSetup.getByRole("switch", { name: "Whisper Audio Backup" });
+    await whisperSwitch.waitFor();
+    assert.equal(await whisperSwitch.getAttribute("aria-checked"), "false", "The popup must reflect the saved Whisper preference");
     const setupActions = captureSetup.locator(".setup-actions");
     await assertBackBesidePrimary(setupActions, "Review Permission");
     await setupActions.getByRole("button", { name: "Back", exact: true }).click();
@@ -1031,6 +1145,36 @@ async function runSimulatedE2E() {
     assert(await popupStart.isDisabled());
     await backToCaptureSetup.click();
     await savedTitle.waitFor();
+
+    await setupPopup.evaluate(() => {
+      const sendMessage = chrome.runtime.sendMessage.bind(chrome.runtime);
+      chrome.runtime.sendMessage = (message, ...args) => {
+        if (message.action !== "START_CAPTURE_FROM_POPUP") return sendMessage(message, ...args);
+        window.jotdownStartRequest = message;
+        return new Promise((resolve) => { window.jotdownFinishStart = resolve; });
+      };
+      window.close = () => { document.body.dataset.popupClosed = "true"; };
+    });
+    await reviewPermission.click();
+    await popupConsent.check();
+    await popupStart.click();
+    await setupPopup.waitForFunction(() => Boolean(window.jotdownFinishStart));
+    assert(await popupStart.isDisabled());
+    assert.equal(await setupPopup.locator("body").getAttribute("data-popup-closed"), null);
+    assert.deepEqual(await setupPopup.evaluate(() => window.jotdownStartRequest), {
+      action: "START_CAPTURE_FROM_POPUP",
+      tabId: await setupPopup.evaluate(async (url) => {
+        const [tab] = await chrome.tabs.query({ url });
+        return tab.id;
+      }, meetPage.url()),
+      subject: "Explicit popup title",
+      confirmedTitle: undefined,
+      captureWhisperMode: null,
+      permissionConfirmed: true,
+    });
+    await setupPopup.evaluate(() => window.jotdownFinishStart({ status: "started" }));
+    await setupPopup.locator('body[data-popup-closed="true"]').waitFor();
+    console.log("      PASS: The toolbar popup waits for Chrome to confirm Start Capture before closing.");
     await setupPopup.close();
     await meetPage.bringToFront();
     await meetPage.reload({ waitUntil: "domcontentloaded" });

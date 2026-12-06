@@ -1,13 +1,28 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { EventEmitter } from "node:events";
 import { Script } from "node:vm";
-import { evaluateCaptionQuality, isWhisperHallucination } from "../src/core/domain/captionQuality.ts";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import * as jsxRuntime from "react/jsx-runtime";
+import * as captionQuality from "../src/core/domain/captionQuality.ts";
+import * as exportDocument from "../src/core/domain/exportDocument.ts";
+import * as lectureDomain from "../src/core/domain/lecture.ts";
+import * as speakerAppearance from "../src/presentation/speakerAppearance.ts";
 import { compareMeetCaptions as compare } from "../src/core/domain/whisperComparison.ts";
+import { normalizeSpaceCode } from "../src/core/domain/lectureSharing.ts";
+import { ShareLectureUseCases } from "../src/core/usecases/ShareLectureUseCases.ts";
+import { PeerJsTransferAdapter } from "../src/adapters/driven/PeerJsTransferAdapter.ts";
+import { cancelLocalPolish, polishSlideLocally } from "../src/ai/localPolisher.ts";
+import * as polishOutput from "../src/ai/polishOutput.ts";
+import * as polishPrompt from "../src/ai/polishPrompt.ts";
+import * as polishTranscript from "../src/ai/polishTranscript.ts";
+import * as sharedSpaceStyles from "../src/components/sharedSpace/styles.ts";
+import { installBackground, installInferenceWorker, loadTypeScript, readSource, runClassicScript } from "./runtime-test-fixtures.mjs";
 
+const { evaluateCaptionQuality } = captionQuality;
 const ROOT = process.cwd();
-const readJoin = (files) =>
-  files.map((f) => fs.readFileSync(path.join(ROOT, f), "utf8")).join("\n");
 
 const BG_SCRIPT_FILES = [
   "public/background/capture-adapter.js",
@@ -26,15 +41,12 @@ const CONTENT_SCRIPT_FILES = [
   "public/content.js",
 ];
 
-const bgSrc = readJoin(BG_SCRIPT_FILES);
-const contentSrc = readJoin(CONTENT_SCRIPT_FILES);
-
 let passed = 0;
 let failed = 0;
 
-function test(name, fn) {
+async function test(name, fn) {
   try {
-    fn();
+    await fn();
     passed++;
     console.log(`  PASS  ${name}`);
   } catch (err) {
@@ -47,7 +59,7 @@ console.log(
   "\nJotDown Core Verification Suite\n-------------------------------",
 );
 
-test("Gibberish detector flags real Google Meet Taglish hallucinations", () => {
+await test("Gibberish detector flags real Google Meet Taglish hallucinations", () => {
   const gibberishSamples = [
     "Temperature mismo. El cupras. So, enjoy Bayan! Reindeer effectiven. Uh, Par. Super! Young.",
     "The superb. And support. Ming. Instead. It don't? Other. Okay.",
@@ -67,7 +79,7 @@ test("Gibberish detector flags real Google Meet Taglish hallucinations", () => {
   }
 });
 
-test("Gibberish detector passes clean English lecture sentences without false triggers", () => {
+await test("Gibberish detector passes clean English lecture sentences without false triggers", () => {
   const cleanSamples = [
     "At the end of this lesson, students are expected to explain inferential statistics, differentiate test types, and interpret results.",
     "Why use parametric test? First, parametric tests require data to follow a normal distribution and apply to interval or ratio data.",
@@ -84,27 +96,14 @@ test("Gibberish detector passes clean English lecture sentences without false tr
   }
 });
 
-const diffMatch = contentSrc.match(
-  /const DIFF_GRID_W[\s\S]*?const STABLE_CHANGED_RATIO[^;\n]+;[\s\S]*?function compareLumaFrames[\s\S]*?function isCandidateStable[\s\S]*?\n  \}/,
-);
-const constantsMatch = contentSrc.match(
-  /const DIFF_GRID_W = \d+;[\s\S]*?const STABLE_CHANGED_RATIO = [0-9.]+;/,
-);
-const funcsMatch = contentSrc.match(
-  /function compareLumaFrames\(a, b\) \{[\s\S]*?function isNearBlackFrame\(luma\) \{[\s\S]*?\n  \}/,
-);
-assert(
-  constantsMatch && funcsMatch,
-  "Could not locate slide diff functions in public/content.js",
-);
-const diffApi = new Function(
-  constantsMatch[0] +
-    "\n" +
-    funcsMatch[0] +
-    "\nreturn { DIFF_GRID_W, DIFF_GRID_H, compareLumaFrames, isSlideChanged, isCandidateStable, isNearBlackFrame };",
-)();
+const window = {};
+runClassicScript("public/content/slide-math.js", {
+  window,
+  document: { createElement: () => ({ getContext: () => null }) },
+});
+const diffApi = window.__JOTDOWN_SLIDE_MATH__;
 
-test("isNearBlackFrame skips blank black loading frames while preserving dark-theme slides", () => {
+await test("isNearBlackFrame skips blank black loading frames while preserving dark-theme slides", () => {
   const size = diffApi.DIFF_GRID_W * diffApi.DIFF_GRID_H;
   const blackLoading = new Uint8Array(size).fill(2);
   for (let i = size - 20; i < size; i++) blackLoading[i] = 45; // tiny dim player bar
@@ -119,7 +118,7 @@ test("isNearBlackFrame skips blank black loading frames while preserving dark-th
   assert.equal(diffApi.isNearBlackFrame(whiteSlide), false);
 });
 
-test("64x36 mean-centered diff ignores uniform WebRTC brightness/exposure shifts", () => {
+await test("64x36 mean-centered diff ignores uniform WebRTC brightness/exposure shifts", () => {
   const size = diffApi.DIFF_GRID_W * diffApi.DIFF_GRID_H;
   const base = new Uint8Array(size).fill(210);
   for (let i = 200; i < 400; i++) base[i] = 70; // slide title block
@@ -128,7 +127,7 @@ test("64x36 mean-centered diff ignores uniform WebRTC brightness/exposure shifts
   assert.equal(diffApi.isSlideChanged(base, brighter), false);
 });
 
-test("64x36 mean-centered diff ignores small laser pointer / red underline (<2% pixels)", () => {
+await test("64x36 mean-centered diff ignores small laser pointer / red underline (<2% pixels)", () => {
   const size = diffApi.DIFF_GRID_W * diffApi.DIFF_GRID_H;
   const base = new Uint8Array(size).fill(220);
   const annotated = new Uint8Array(base);
@@ -136,7 +135,7 @@ test("64x36 mean-centered diff ignores small laser pointer / red underline (<2% 
   assert.equal(diffApi.isSlideChanged(base, annotated), false);
 });
 
-test("64x36 mean-centered diff detects same-template text slide transition (~12% text change)", () => {
+await test("64x36 mean-centered diff detects same-template text slide transition (~12% text change)", () => {
   const size = diffApi.DIFF_GRID_W * diffApi.DIFF_GRID_H;
   const slideA = new Uint8Array(size).fill(225);
   for (let i = 200; i < 420; i++) slideA[i] = 85;
@@ -145,7 +144,7 @@ test("64x36 mean-centered diff detects same-template text slide transition (~12%
   assert.equal(diffApi.isSlideChanged(slideA, slideB), true);
 });
 
-test("Extension scripts pass Node syntax check & dist/ build contains all MV3 bundles", () => {
+await test("Extension scripts pass Node syntax check & dist/ build contains all MV3 bundles", () => {
   for (const f of [
     ...CONTENT_SCRIPT_FILES,
     ...BG_SCRIPT_FILES,
@@ -199,198 +198,191 @@ test("Extension scripts pass Node syntax check & dist/ build contains all MV3 bu
   );
 });
 
-test("Manifest grants unlimitedStorage & Popup awaits START_CAPTURE_FROM_POPUP before closing", () => {
-  const manifest = JSON.parse(
-    fs.readFileSync(path.join(ROOT, "public/manifest.json"), "utf8"),
-  );
-  assert(
-    manifest.permissions.includes("unlimitedStorage"),
-    "manifest.json missing unlimitedStorage permission",
-  );
 
-  const popupSrc = fs.readFileSync(
-    path.join(ROOT, "src/popup/Popup.tsx"),
-    "utf8",
-  );
-  assert(
-    /async function startCapture\([^)]*\)[\s\S]*?await chrome\.runtime\.sendMessage\(\{[\s\S]*?START_CAPTURE_FROM_POPUP[\s\S]*?window\.close\(\)/.test(
-      popupSrc,
-    ),
-    "Popup startCapture() must await START_CAPTURE_FROM_POPUP before calling window.close()",
-  );
-  assert(
-    popupSrc.includes("const showingOnboarding = !isActive"),
-    "Popup must skip onboarding automatically when capture is already active",
-  );
-  assert(
-    !popupSrc.includes("hasSeenOnboarding"),
-    "Popup must restart onboarding on every idle open",
-  );
+await test("The extension packages storage permission and in-call assets", () => {
+  const manifest = JSON.parse(readSource("public/manifest.json"));
+  const resources = manifest.web_accessible_resources.flatMap(({ resources }) => resources);
+  assert(manifest.permissions.includes("unlimitedStorage"));
+  assert(resources.includes("jot/*"));
+  assert(resources.includes("logo.png"));
+  assert(fs.existsSync(path.join(ROOT, "dist", "logo.png")));
 });
 
-test("Local AI polisher drops previousSummary bleed & blocks invented HCI acronym expansions", () => {
-  const workerSrc = fs.readFileSync(
-    path.join(ROOT, "src/ai/polishWorker.ts"),
-    "utf8",
-  );
-  assert(
-    !workerSrc.includes('req.previousSummary || ""'),
-    "polishWorker sourceCorpus must NOT include previousSummary (causes snowball hallucinations)",
-  );
-  assert(
-    !workerSrc.includes("Previous Slide Context:"),
-    "polishWorker prompt must NOT inject Previous Slide Context",
-  );
-  assert(
-    workerSrc.includes("high-capacity intelligent") &&
-      workerSrc.includes("acronymExpansion") &&
-      workerSrc.includes("isWebGpuRuntimeError") &&
-      workerSrc.includes("destroy") &&
-      workerSrc.includes("cleanLatexFormatting") &&
-      workerSrc.includes("isTaglishTranscript") &&
-      !workerSrc.includes("### <Short Topic Title>"),
-    "polishWorker missing invented acronym expansion guard, WebGPU destroy recovery, Taglish grounding, or LaTeX cleanup",
-  );
-  const latexMatch = workerSrc.match(
-    /function cleanLatexFormatting\(text: string\): string \{[\s\S]*?\n\}/,
-  );
-  const taglishMatch = workerSrc.match(
-    /function isTaglishTranscript\(text: string\): boolean \{[\s\S]*?\n\}/,
-  );
-  assert(latexMatch && taglishMatch, "Could not extract cleanLatexFormatting / isTaglishTranscript");
-  const cleanLatex = new Function(
-    latexMatch[0].replace(/\(text: string\): string/, "(text)") + "; return cleanLatexFormatting;",
-  )();
-  const isTaglish = new Function(
-    taglishMatch[0].replace(/\(text: string\): boolean/, "(text)") + "; return isTaglishTranscript;",
-  )();
-  assert.equal(
-    cleanLatex("\\[ \\text{Y} = 40 + 5x \\] and \\( Y \\) score"),
-    "Y = 40 + 5x and Y score",
-    "cleanLatexFormatting must strip raw LaTeX delimiters cleanly",
-  );
-  assert.equal(
-    isTaglish("So ngayon naman is Paano natin siya ipe-perform sa SPSS ano"),
-    true,
-    "isTaglishTranscript must recognize Taglish lecture speech",
-  );
-  assert.equal(
-    isTaglish("Simple linear regression predicts exam scores from study hours."),
-    false,
-    "isTaglishTranscript must not flag pure English",
-  );
-  assert(
-    workerSrc.includes("travel\\s+secret") &&
-      workerSrc.includes("(?:sub)+topics?") &&
-      workerSrc.includes("plainWordCount <= 5") &&
-      workerSrc.includes("tokens.length >= 1"),
-    "polishWorker must fix JS ASR mishearings, block Subsubtopic outline loops, and enforce short-line grounding",
-  );
-  const polisherSrc = fs.readFileSync(
-    path.join(ROOT, "src/ai/localPolisher.ts"),
-    "utf8",
-  );
-  assert(
-    polisherSrc.includes("isWebGpuCrash") &&
-      polisherSrc.includes("destroy") &&
-      polisherSrc.includes("preferWasmAfterGpuLoss"),
-    "localPolisher.ts must reset worker and fall back to wasm after WebGPU device loss or destroy crash",
-  );
-  assert(
-    bgSrc.includes("APPLY_SLIDE_WHISPER_TRANSCRIPT") &&
-      bgSrc.includes("OFFSCREEN_ENQUEUE_SAVED_SLIDE") &&
-      bgSrc.includes("captureTranscript.verifySlide"),
-    "The worker must enqueue saved audio and route verification to the transcription use case",
-  );
-  for (const bad of [
-    "you",
-    "You.",
-    "you you",
-    "Thank you.",
-    "Thanks for watching!",
-    "[BLANK_AUDIO]",
-    "uh",
-    "you you you you",
-  ]) {
-    assert.equal(
-      isWhisperHallucination(bad),
-      true,
-      `Expected "${bad}" to be rejected as Whisper silence hallucination`,
-    );
-  }
-  for (const good of [
-    "Dito sa DOM tree makikita natin kung paano binabasa ng browser ang HTML.",
-    "Explain inferential statistics and differentiate test types.",
-  ]) {
-    assert.equal(
-      isWhisperHallucination(good),
-      false,
-      `Expected real lecture sentence "${good}" to pass`,
-    );
-  }
+await test("The service worker routes capture commands and returns their results", async () => {
+  const calls = [];
+  const record = (name, response) => async (...args) => {
+    calls.push([name, ...structuredClone(args)]);
+    return response;
+  };
+  const { request, popup } = installBackground({
+    captureSession: {
+      start: record("start", { status: "started" }),
+      finish: record("finish", { status: "discarded", lectureId: "lecture" }),
+      rename: record("rename", { status: "saved" }),
+    },
+    captureAnnotations: {
+      saveQuickNote: record("note", { status: "saved" }),
+      saveBookmark: record("bookmark", { status: "saved" }),
+    },
+    captureTranscript: { editSlide: record("edit", { status: "saved" }) },
+    captureSlide: { execute: record("slide", { status: "saved" }) },
+    captureCaption: { execute: record("caption", { status: "saved" }) },
+  });
 
-  const whisperWorkerSrc = fs.readFileSync(
-    path.join(ROOT, "src/ai/whisperWorker.ts"),
-    "utf8",
-  );
-  assert(
-    whisperWorkerSrc.includes("computeRms(req.samples) < MIN_SPEECH_RMS") &&
-      whisperWorkerSrc.includes("isWhisperHallucination"),
-    "whisperWorker.ts must guard against silent audio RMS and silence hallucinations",
-  );
-  const offscreenSrc = fs.readFileSync(
-    path.join(ROOT, "src/offscreen/offscreen.ts"),
-    "utf8",
-  );
-  assert(
-    !offscreenSrc.includes('check.reason !== "captions-missing"') &&
-      offscreenSrc.includes("OFFSCREEN_ENQUEUE_SAVED_SLIDE") &&
-      offscreenSrc.includes("isWhisperHallucination") &&
-      offscreenSrc.includes("transcribeSamplesLocally") &&
-      offscreenSrc.includes('document.createElement("audio")'),
-    "offscreen.ts must process saved slides via Web Worker, use native <audio> playback, and block silence hallucinations",
-  );
-  assert(
-    /function enqueueSlideAutoProcess[\s\S]*?canVerifyLiveAudio\(activeWhisperMode, job.durationSec\)/.test(
-      offscreenSrc,
-    ),
-    "offscreen.ts must enqueue sequential per-slide Whisper in auto mode on both CPU and WebGPU (Option A)",
-  );
-  const appSrc = readJoin([
-    "src/App.tsx",
-    "src/pages/ReviewPage.tsx",
-    "src/pages/useLecturePolishing.ts",
-    "src/adapters/driven/printLecturePdf.ts",
-    "src/pages/LibraryPage.tsx",
-    "src/pages/SettingsPages.tsx",
+  const lectureId = "lecture";
+  const slideId = "slide";
+  const start = { action: "START_CAPTURE_SESSION", subject: "Lecture", permissionConfirmed: true };
+  const note = { action: "UPDATE_SLIDE_QUICK_NOTE", lectureId, slideId, text: "Review this" };
+  const bookmark = { action: "CAPTURE_BOOKMARK", lectureId, slideId, note: "Exam" };
+  const edit = { action: "UPDATE_SLIDE_FIELDS", lectureId, slideId, fields: { personal: "Notes" } };
+  const slide = { action: "CAPTURE_SLIDE", lectureId, imageDataUrl: "data:image/png;base64,AA==" };
+  const caption = { action: "CAPTURE_CAPTION", lectureId, slideId, segment: { text: "An example" } };
+  assert.deepEqual(await request(start), { status: "started" });
+  assert.equal(calls[0][1].tabId, 7);
+  assert.equal(calls[0][1].subject, start.subject);
+  for (const command of [note, bookmark, edit, slide, caption]) {
+    assert.deepEqual(await request(command), { status: "saved" });
+  }
+  assert.deepEqual(await request({ action: "UPDATE_ACTIVE_CAPTURE_SUBJECT", lectureId, subject: "Renamed" }, popup), { status: "saved" });
+  assert.deepEqual(await request({ action: "DISCARD_CAPTURE_SESSION", lectureId, duration: "00:20" }), { status: "discarded" });
+  assert.deepEqual(calls.slice(1), [
+    ["note", note], ["bookmark", bookmark], ["edit", edit, false], ["slide", slide], ["caption", caption],
+    ["rename", lectureId, "Renamed", undefined],
+    ["finish", { tabId: 7, lectureId, duration: "00:20", nextRoom: undefined, discard: true }],
   ]);
-  assert(
-    appSrc.includes("useLecturePolishing({") &&
-      appSrc.includes("if (automatic) latest.current.onAutoFinishConsumed();") &&
-      appSrc.includes("jotdownApp.audio.verifySlideAudio(") &&
-      appSrc.includes("Retry Local Transcription") &&
-      !appSrc.includes('style={tab === "raw" ? undefined : noteStyle}') &&
-      !appSrc.includes("Student profile") &&
-      appSrc.includes("Whisper Audio Backup") &&
-      appSrc.includes("document.title = safePdfTitle") &&
-      appSrc.includes("formatSlideHeading") &&
-      appSrc.includes("★ Bookmarked") &&
-      appSrc.includes("getSlideQuickNotes"),
-    "Lecture Review and Settings must compare audio, expose Whisper toggle, omit dead-end profile badge, and use unified lecture exports",
-  );
-  const popupSrc = fs.readFileSync(
-    path.join(ROOT, "src/popup/Popup.tsx"),
-    "utf8",
-  );
-  assert(
-    popupSrc.includes("START_AUDIO_FALLBACK") &&
-      popupSrc.includes("SET_CAPTURE_WHISPER_MODE") &&
-      popupSrc.includes("Whisper Audio Backup"),
-    "Popup.tsx must expose default-ON Whisper Audio Backup switch and auto-attach silent tab audio",
-  );
 });
 
-test("Whisper comparison requires matching context and preserves original captions", () => {
+await test("Popup capture waits for consent and forwards the requested capture to Chrome", async () => {
+  const calls = [];
+  const { dispatch, request, popup } = installBackground({
+    captureStartPending: false,
+    startCaptureFromPopup: async (...args) => {
+      calls.push(args);
+      return { status: "started", lectureId: "lecture" };
+    },
+  });
+  const command = {
+    action: "START_CAPTURE_FROM_POPUP", tabId: 7, subject: "Statistics", captureWhisperMode: "off",
+  };
+  const replies = [];
+  assert.equal(dispatch(command, popup, (reply) => replies.push(reply.status)), false);
+  assert.equal(dispatch({ ...command, permissionConfirmed: true }, { url: "https://meet.google.com/abc-defg-hij" },
+    (reply) => replies.push(reply.status)), false);
+  assert.deepEqual(replies, ["permission_required", "permission_required"]);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await request({ ...command, permissionConfirmed: true }, popup), { status: "started", lectureId: "lecture" });
+  assert.deepEqual(calls, [[7, "Statistics", undefined, "off"]]);
+});
+
+await test("Local AI polisher recovers from WebGPU loss and keeps notes grounded in the current slide", async () => {
+  const loads = [];
+  const prompts = [];
+  const worker = installInferenceWorker("src/ai/polishWorker.ts", async (_, __, { device }) => {
+    loads.push(device);
+    return async (messages) => {
+      prompts.push(messages.at(-1).content);
+      if (device === "webgpu") throw new Error("WebGPU device was destroyed");
+      return [{ generated_text: [
+        "### Linear Regression",
+        "Linear regression predicts expenses.",
+        "- Linear regression predicts expenses.",
+        "Subsubtopic Advanced Methods",
+        "High-Capacity Intelligent Devices (HCI) were developed in 1998.",
+        "The JavaScript example uses y = \\frac{40}{5}.",
+      ].join("\n") }];
+    };
+  }, {
+    "./polishOutput.ts": polishOutput,
+    "./polishPrompt.ts": polishPrompt,
+    "./polishTranscript.ts": polishTranscript,
+  }, {
+    caches: {
+      open: async () => ({
+        keys: async () => [{ url: "https://models.test/Qwen/Qwen2.5-0.5B-Instruct/model.onnx" }],
+      }),
+    },
+  });
+  assert.equal(worker.env.useBrowserCache, true);
+  const request = {
+    type: "POLISH_SLIDE", requestId: "polish", modelId: "Qwen2.5-0.5B-Instruct",
+    slideNumber: 1, slideTitle: "Linear Regression",
+    rawTranscript: "Linear regression predicts expenses. Sa mga examples natin, the travel secret example uses y = 40 divided by 5. Expenses are measured against income and the same equation can predict new observations when the relationship is stable.",
+    previousSummary: "Previous lecture covered High-Capacity Intelligent Devices (HCI), archaeology, and 1998.",
+  };
+  const result = await worker.request(request);
+  assert.equal(result.type, "RESULT", result.error);
+  assert.equal(result.device, "wasm");
+  assert.deepEqual(loads, ["webgpu", "wasm"]);
+  assert(prompts.every((prompt) => prompt.includes("JavaScript example") && !prompt.includes("archaeology")));
+  assert.match(result.markdown, /Linear regression predicts expenses/);
+  assert.equal(result.markdown.split("Linear regression predicts expenses").length, 2);
+  assert.match(result.markdown, /\(40\) \/ \(5\)/);
+  assert.doesNotMatch(result.markdown, /High-Capacity|1998|Subsubtopic/i);
+
+  const short = await worker.request({ ...request, requestId: "short", rawTranscript: "Linear regression predicts expenses." });
+  assert.equal(short.type, "RESULT", short.error);
+  assert.match(short.markdown, /Linear regression predicts expenses/i);
+  assert.equal(prompts.length, 2, "Short slides should skip model inference");
+});
+
+await test("Whisper rejects silent audio and hallucinations before delivering a result", async () => {
+  let loads = 0;
+  let transcript = "Thank you for watching.";
+  const worker = installInferenceWorker("src/ai/whisperWorker.ts", async () => {
+    loads++;
+    return async () => ({ text: transcript });
+  }, { "../core/domain/captionQuality": captionQuality });
+  const request = { type: "TRANSCRIBE_AUDIO", requestId: "whisper", slideNumber: 1 };
+  const silence = await worker.request({ ...request, samples: new Float32Array(160) });
+  assert.equal(silence.type, "ERROR");
+  assert.match(silence.error, /silent/);
+  assert.equal(loads, 0);
+  const speech = new Float32Array(160).fill(0.12);
+  const hallucination = await worker.request({ ...request, samples: speech });
+  assert.equal(hallucination.type, "ERROR");
+  transcript = "Statistics estimate the population mean using observations from a sample.";
+  const result = await worker.request({ ...request, samples: speech });
+  assert.equal(result.type, "RESULT", result.error);
+  assert.equal(result.text, transcript);
+  assert.equal(loads, 1);
+});
+
+await test("The polishing client restarts a failed worker and keeps later requests on WASM", async () => {
+  const workerDescriptor = Object.getOwnPropertyDescriptor(globalThis, "Worker");
+  const requests = [];
+  let terminated = 0;
+  class TestWorker extends EventTarget {
+    postMessage(message) {
+      requests.push(message);
+      const { requestId, modelId } = message;
+      const data = message.forceDevice
+        ? { type: "RESULT", requestId, modelId, device: "wasm", markdown: "### Regression\nLinear regression predicts expenses." }
+        : { type: "ERROR", requestId, error: "WebGPU device was destroyed" };
+      queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", { data })));
+    }
+    terminate() { terminated++; }
+  }
+
+  Object.defineProperty(globalThis, "Worker", { configurable: true, value: TestWorker });
+  try {
+    const params = {
+      modelId: "Qwen2.5-0.5B-Instruct", slideNumber: 1, slideTitle: "Regression",
+      rawTranscript: "Linear regression predicts expenses.",
+    };
+    const recovered = await polishSlideLocally(params);
+    assert.equal(recovered.device, "wasm");
+    assert.match(recovered.html, /Linear regression predicts expenses/);
+    assert.equal(terminated, 1);
+    await polishSlideLocally(params);
+    assert.deepEqual(requests.map(({ forceDevice }) => forceDevice), [undefined, "wasm", "wasm"]);
+  } finally {
+    cancelLocalPolish();
+    if (workerDescriptor) Object.defineProperty(globalThis, "Worker", workerDescriptor);
+    else delete globalThis.Worker;
+  }
+});
+
+await test("Whisper comparison requires matching context and preserves original captions", () => {
   const text = "We are going to estimatte the population mean.";
   const original = { id: "one", time: "00:03", speaker: "Instructor", text };
   const spoken = "We are going to estimate the population mean.";
@@ -419,94 +411,174 @@ test("Whisper comparison requires matching context and preserves original captio
   assert.equal(original.text, text);
 });
 
-test("Meet caption state and activation prompt wired across manifest, background, and content", () => {
-  const manifest = JSON.parse(
-    fs.readFileSync(path.join(ROOT, "public/manifest.json"), "utf8"),
-  );
-  const war = manifest.web_accessible_resources?.[0]?.resources || [];
-  assert(
-    war.includes("jot/*") && war.includes("logo.png"),
-    "manifest web_accessible_resources must expose jot/* and logo.png",
-  );
-  assert(
-    contentSrc.includes("beginCaptionSession") &&
-      contentSrc.includes("restoreMeetCaptionSetting") &&
-      !contentSrc.includes('code: "KeyC"'),
-    "Capture must track caption changes and restore them without a shortcut",
-  );
-  assert(
-    contentSrc.includes("isMeetCaptionToggleButton") &&
-      contentSrc.includes("isExplicitTurnOnCaptionsButton") &&
-      contentSrc.includes("isExplicitTurnOffCaptionsButton") &&
-      contentSrc.includes("getMeetCaptionControls") &&
-      contentSrc.includes('jsname="RrG0hf"') &&
-      contentSrc.includes(".gPfPb"),
-    "content.js missing live-verified 2026 Meet sub-bar auto-caption engine",
-  );
-  assert(
-    contentSrc.includes("startCallEndWatcher") &&
-      contentSrc.includes("finishCaptureAndOpenDashboard") &&
-      contentSrc.includes("isMeetCallEndedScreen"),
-    "content.js missing auto-stop & Dashboard redirect on Meet call end",
-  );
-  assert(
-    contentSrc.includes("startMeetJoinWatcher") &&
-      contentSrc.includes("jotdown-meet-prompt") &&
-      contentSrc.includes("DISMISS_MEET_PROMPT") &&
-      contentSrc.includes("maskMeetCaptions(document)") &&
-      contentSrc.includes("ensureMeetCaptionsEnabled()") &&
-      contentSrc.includes("ensureFilipinoCaptionLanguage") &&
-      contentSrc.includes("setCaptionsHidden") &&
-      contentSrc.includes("btn-captions-toggle") &&
-      contentSrc.includes("restoreCaptionVisibility()") &&
-      contentSrc.includes("Enter lecture title…") &&
-      !contentSrc.includes("prompt-btn-dashboard") &&
-      !contentSrc.includes("jotdown-caption-hint") &&
-      !contentSrc.includes("void localAudio.startLocalTabAudioCapture()"),
-    "Content script must enable Filipino captions, expose CC show/hide toggle, restore visibility, and avoid modal getDisplayMedia banner",
-  );
-  assert(
-    bgSrc.includes("MEET_CALL_STATUS") &&
-      bgSrc.includes("extractMeetRoomCodeFromUrl") &&
-      bgSrc.includes("SAVE_LOCAL_SLIDE_AUDIO") &&
-      bgSrc.includes("captureAnnotations.preview(query)") &&
-      contentSrc.includes("assets/live-transcript.js") &&
-      contentSrc.includes("IGNORED_CAPTION_TEXT_RE") &&
-      contentSrc.includes("setSlideTransitionHold") &&
-      contentSrc.includes("CAPTION_SEGMENT_ROTATE_MS") &&
-      /UPDATE_ACTIVE_CAPTURE_SUBJECT[\s\S]*?captureSession\.rename\(message\.lectureId, message\.subject, message\.confirmedTitle\)/.test(
-        bgSrc,
-      ),
-    "background.js / content.js missing Meet badge, room-exit redirect, Live Preview timestamps, language-picker filter, or subject rename",
-  );
+
+await test("PDF printing uses the lecture title and renders bookmarks and quick notes", async () => {
+  const previousTitle = "JotDown Dashboard";
+  let printTitle;
+  let printHtml;
+  let afterPrint;
+  let removed = false;
+  const frame = {
+    style: {},
+    remove: () => { removed = true; },
+    contentWindow: {
+      document: {
+        open() {},
+        write: (html) => { printHtml = html; },
+        close() {},
+        querySelectorAll: () => [],
+      },
+      addEventListener: (_, callback) => { afterPrint = callback; },
+      focus() {},
+      print: () => { printTitle = document.title; },
+    },
+  };
+  const document = { title: previousTitle, body: { appendChild() {} }, createElement: () => frame };
+  const { printLecturePdf } = loadTypeScript("src/adapters/driven/printLecturePdf.ts", {
+    "../../presentation/speakerAppearance": speakerAppearance,
+    "../../core/domain/lecture": lectureDomain,
+    "../../core/domain/exportDocument": exportDocument,
+  }, { document, window: { setTimeout() {}, addEventListener() {} } });
+  printLecturePdf({
+    id: "lecture", title: "Statistics", date: "2026-12-06", slides: [{
+      id: "slide", title: "Population Mean", number: 1, time: "00:12", transcript: [],
+      quickNotes: [{ id: "note", text: "Check the assumptions", time: "00:15" }],
+    }],
+  }, {
+    mode: "raw",
+    bookmarks: [{ lectureId: "lecture", slideId: "slide", note: "Review this example", timestamp: "00:12" }],
+  });
+  await new Promise(setImmediate);
+  assert.equal(printTitle, "Statistics - Raw Transcript");
+  assert.match(printHtml, /Population Mean/);
+  assert.match(printHtml, /★ Bookmarked/);
+  assert.match(printHtml, /Review this example/);
+  assert.match(printHtml, /Check the assumptions/);
+  afterPrint();
+  assert.equal(document.title, previousTitle);
+  assert.equal(removed, true);
 });
 
-test("Shared Space routes sends through the sharing use case and keeps the chunked WebRTC transport", () => {
-  const peerSrc = fs.readFileSync(
-    path.join(ROOT, "src/p2p/sharedSpacePeer.ts"),
-    "utf8",
-  );
-  const sharedUiSrc = fs.readFileSync(
-    path.join(ROOT, "src/components/SharedSpace.tsx"),
-    "utf8",
-  );
-  const wiring = fs.readFileSync(path.join(ROOT, "src/composition/sharedSpace.ts"), "utf8");
-  assert(
-    peerSrc.includes("SharedSpacePeerManager") &&
-      peerSrc.includes("LECTURE_CHUNK_START") &&
-      peerSrc.includes("LECTURE_CHUNK_END") &&
-      peerSrc.includes("TRANSFER_ACK"),
-    "The peer manager must send chunks and wait for acknowledgment",
-  );
-  assert(
-    sharedUiSrc.includes("createSharedSpaceSession") &&
-      sharedUiSrc.includes(".sendLectureToPeer(") &&
-      sharedUiSrc.includes("connectToCode") &&
-      sharedUiSrc.includes("onReceiveLecture") &&
-      !sharedUiSrc.includes(".sendLecture(") &&
-      wiring.includes("new ShareLectureUseCases(new PeerJsTransferAdapter(manager)"),
-    "SharedSpace.tsx must send through the sharing use case wired to the WebRTC adapter",
-  );
+await test("Shared Space displays passcode entry, transfer preview, and the saved receipt", () => {
+  const card = loadTypeScript("src/components/sharedSpace/Card.tsx", {
+    "react/jsx-runtime": jsxRuntime,
+    "./styles": sharedSpaceStyles,
+  });
+  const { ReceiveLecture } = loadTypeScript("src/components/sharedSpace/ReceiveLecture.tsx", {
+    "react/jsx-runtime": jsxRuntime,
+    "./Card": card,
+    "./styles": sharedSpaceStyles,
+  });
+  const render = (props) => renderToStaticMarkup(createElement(ReceiveLecture, {
+    code: "123456", ready: true, busy: false, feedback: "", preview: null, receipt: null,
+    onCodeChange() {}, onSubmit() {}, onSave() {}, onOpenLecture() {}, ...props,
+  }));
+  const transfer = {
+    fromName: "Sam", includedItems: ["Lecture slides", "Raw transcript"],
+    note: "Review this before class.", lecture: { id: "lecture", title: "Statistics", slides: [{}] },
+  };
+
+  const idle = render();
+  assert.match(idle, /Six-digit passcode/);
+  assert.match(idle, /Enter a passcode to see what the sender shared\./);
+  const disabledPasscodeButton = /<button[^>]*\sdisabled=""[^>]*>Check passcode/;
+  assert.doesNotMatch(idle, disabledPasscodeButton);
+  assert.match(render({ code: "12345" }), disabledPasscodeButton);
+  assert.match(render({ ready: false }), disabledPasscodeButton);
+  assert.match(render({ busy: true }), /Waiting for the lecture from the sender\./);
+  assert.match(render({ feedback: "Invalid passcode" }), /role="alert"[^>]*>Invalid passcode/);
+
+  const preview = render({ preview: transfer });
+  assert.match(preview, /From Sam · 1 slide/);
+  assert.match(preview, /Raw transcript/);
+  assert.match(preview, /Review this before class\./);
+  assert.match(preview, /Save to My Library/);
+  assert.match(preview, disabledPasscodeButton);
+  assert.doesNotMatch(preview, /was saved to My Library/);
+
+  const saved = render({ receipt: transfer });
+  assert.match(saved, /Statistics was saved to My Library\./);
+  assert.match(saved, /Open lecture/);
+});
+
+await test("Shared Space reconstructs chunked transfers and waits for the matching acknowledgment", async () => {
+  const peers = new Map();
+  class TestPeer extends EventEmitter {
+    constructor(id) {
+      super();
+      peers.set(id, this);
+    }
+    destroy() {}
+  }
+
+  const { SharedSpacePeerManager } = loadTypeScript("src/p2p/sharedSpacePeer.ts", {
+    peerjs: { default: TestPeer },
+    "../adapters/driven/BrowserSharedSpaceStorage": {},
+    "../core/domain/lectureSharing": { normalizeSpaceCode },
+  }, { TextEncoder, window: { setTimeout, clearTimeout } });
+
+  const callbacks = {
+    onCodeChange() {}, onStatusChange() {}, onPeersChange() {}, onTransferProgress() {}, onTransferAck() {},
+  };
+  let received;
+  const sender = new SharedSpacePeerManager("Sender", "JOT-1234", [], callbacks);
+  const recipient = new SharedSpacePeerManager("Recipient", "JOT-4321", [], {
+    ...callbacks,
+    onLectureReceived(transfer) { received = transfer; },
+  });
+
+  const sent = [];
+  const outgoing = Object.assign(new EventEmitter(), { peer: "jotdown-space-JOT4321", open: true });
+  const incoming = Object.assign(new EventEmitter(), { peer: "jotdown-space-JOT1234", open: true });
+  outgoing.send = (message) => {
+    sent.push(message);
+    incoming.emit("data", message);
+  };
+  let ack;
+  incoming.send = (message) => {
+    if (message.type === "TRANSFER_ACK") ack = message;
+    else outgoing.emit("data", message);
+  };
+  outgoing.close = () => outgoing.emit("close");
+  incoming.close = () => incoming.emit("close");
+
+  try {
+    peers.get(incoming.peer).emit("connection", outgoing);
+    peers.get(outgoing.peer).emit("connection", incoming);
+    const connection = await sender.connectToCode("4321");
+    assert.equal(connection.ok, true);
+    const useCases = new ShareLectureUseCases(new PeerJsTransferAdapter(sender), () => "received-lecture");
+    const imageDataUrl = "data:image/png;base64," + "A".repeat(35000);
+    const lecture = {
+      id: "lecture", title: "Statistics", slides: [{
+        id: "slide", transcript: [], imageDataUrl, personal: "Private notes", polished: "Private polished notes",
+      }],
+    };
+    let settled = false;
+    const transfer = useCases.sendLectureToPeer({
+      peerId: connection.peerId, lecture, scope: "raw", requestId: "request-1",
+    }).then((result) => {
+      settled = true;
+      return result;
+    });
+
+    assert(sent.filter(({ type }) => type === "LECTURE_CHUNK").length > 1, "The image must span multiple chunks");
+    assert.equal(received.lecture.slides[0].imageDataUrl, imageDataUrl);
+    assert.equal(received.lecture.slides[0].personal, "");
+    assert.doesNotMatch(received.lecture.slides[0].polished, /Private polished notes/);
+    assert.equal(received.requestId, "request-1");
+
+    outgoing.emit("data", { ...ack, transferId: "another-transfer" });
+    await new Promise(setImmediate);
+    assert.equal(settled, false, "An unrelated acknowledgment cannot complete the transfer");
+    outgoing.emit("data", ack);
+    const result = await transfer;
+    assert.equal(result.ok, true);
+    assert.equal(result.totalBytes, Buffer.byteLength(JSON.stringify(received.lecture)));
+  } finally {
+    sender.destroy();
+    recipient.destroy();
+  }
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed.\n`);

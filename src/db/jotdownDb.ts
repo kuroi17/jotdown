@@ -166,6 +166,14 @@ async function getDiscardedCaptureIds(tx: IDBTransaction): Promise<Set<string>> 
   return new Set(keys.map((key) => String(key).slice(discardedCapturePrefix.length)));
 }
 
+async function deleteStoredLectureAudio(tx: IDBTransaction, lectureIds: readonly string[]): Promise<void> {
+  if (!lectureIds.length) return;
+  const audio = tx.objectStore("slideAudio");
+  const byLecture = audio.index("lectureId");
+  const keys = await Promise.all(lectureIds.map((id) => reqToPromise(byLecture.getAllKeys(id))));
+  for (const key of keys.flat()) audio.delete(key);
+}
+
 export async function editLibrary(
   plan: (records: LibraryRecords) => LibraryChanges | undefined,
 ): Promise<LibraryChanges | undefined> {
@@ -173,7 +181,6 @@ export async function editLibrary(
   const tx = db.transaction(["lectures", "folders", "slideAudio"], "readwrite");
   const lectures = tx.objectStore("lectures");
   const folders = tx.objectStore("folders");
-  const audio = tx.objectStore("slideAudio");
   try {
     const [currentLectures, currentFolders] = await Promise.all([
       reqToPromise<Lecture[]>(lectures.getAll()),
@@ -181,13 +188,10 @@ export async function editLibrary(
     ]);
     const changes = plan({ lectures: currentLectures, folders: currentFolders });
     if (changes) {
-      const audioKeys = await Promise.all((changes.deleteAudioIds ?? []).map((id) =>
-        reqToPromise(audio.index("lectureId").getAllKeys(id)),
-      ));
+      if (changes.deleteAudioIds) await deleteStoredLectureAudio(tx, changes.deleteAudioIds);
       for (const lecture of changes.lectures ?? []) lectures.put(lecture);
       for (const folder of changes.folders ?? []) folders.put(folder);
       if (changes.deleteFolderId) folders.delete(changes.deleteFolderId);
-      for (const key of audioKeys.flat()) audio.delete(key);
     }
     await txDone(tx);
     return changes;
@@ -212,8 +216,6 @@ export async function insertSharedLecture(lecture: Lecture): Promise<Lecture> {
 }
 
 export const getAllLectures = () => getAllFromStore<Lecture>("lectures");
-export const getLecture = (id: string) => getByKey<Lecture>("lectures", id);
-export const deleteLecture = (id: string) => deleteOne("lectures", id);
 
 async function saveSlideText(
   lectureId: string,
@@ -316,8 +318,6 @@ export async function updateBookmarkNote(id: string, note: string): Promise<bool
 }
 
 export const getAllFolders = () => getAllFromStore<LibraryFolder>("folders");
-export const putFolder = (folder: LibraryFolder) => putOne("folders", folder);
-export const deleteFolder = (id: string) => deleteOne("folders", id);
 
 export async function getMeta<T>(key: string): Promise<T | undefined> {
   const record = await getByKey<{ key: string; value: T }>("meta", key);
@@ -361,9 +361,12 @@ export async function saveSlideAudioBlob(
 ): Promise<void> {
   if (!slideId || !lectureId || !blob || blob.size === 0) return;
   const db = await openDb();
-  const tx = db.transaction(["slideAudio", "meta"], "readwrite");
-  const discarded = await reqToPromise(tx.objectStore("meta").getKey(`${discardedCapturePrefix}${lectureId}`));
-  if (discarded) {
+  const tx = db.transaction(["slideAudio", "lectures", "meta"], "readwrite");
+  const [discarded, lecture] = await Promise.all([
+    reqToPromise(tx.objectStore("meta").getKey(`${discardedCapturePrefix}${lectureId}`)),
+    reqToPromise<Lecture | undefined>(tx.objectStore("lectures").get(lectureId)),
+  ]);
+  if (discarded || (lecture?.deleted && !lecture.pendingAudioDeletion)) {
     await txDone(tx);
     return;
   }
@@ -477,10 +480,18 @@ export async function readFullSnapshot(options?: {
 export async function restoreLibraryBackup(data: BackupPayload): Promise<JotDownSnapshot> {
   const folders = (data.folders ?? []).filter((folder) => !isBundledFolder(folder));
   const db = await openDb();
-  const tx = db.transaction(["lectures", "bookmarks", "folders", "meta"], "readwrite");
+  const tx = db.transaction(["lectures", "bookmarks", "folders", "meta", "slideAudio"], "readwrite");
   try {
-    const discarded = await getDiscardedCaptureIds(tx);
+    const [discarded, currentLectures] = await Promise.all([
+      getDiscardedCaptureIds(tx),
+      reqToPromise<Lecture[]>(tx.objectStore("lectures").getAll()),
+    ]);
     const snapshot = prepareLibraryRestore({ ...data, folders }, new Set([...bundledLectureIds, ...discarded]));
+    const restoredIds = new Set(snapshot.lectures.filter(({ deleted }) => !deleted).map(({ id }) => id));
+    const abandonedDeletions = currentLectures.filter(({ id, deleted, pendingAudioDeletion }) =>
+      deleted && pendingAudioDeletion && !restoredIds.has(id),
+    );
+    await deleteStoredLectureAudio(tx, abandonedDeletions.map(({ id }) => id));
     for (const name of ["lectures", "bookmarks", "folders"] as const) {
       const store = tx.objectStore(name);
       store.clear();

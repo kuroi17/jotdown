@@ -15,10 +15,12 @@ import { applyLibraryCommand, type LibraryCommand } from "../domain/libraryOrgan
 export class LectureLibraryUseCases {
   private readonly repo: LectureRepositoryPort;
   private readonly captureSettings: CaptureSettingsPort;
+  private readonly createDeletionId: () => string;
 
-  constructor(repo: LectureRepositoryPort, captureSettings: CaptureSettingsPort) {
+  constructor(repo: LectureRepositoryPort, captureSettings: CaptureSettingsPort, createDeletionId: () => string) {
     this.repo = repo;
     this.captureSettings = captureSettings;
+    this.createDeletionId = createDeletionId;
   }
 
   loadWorkspace(legacyStorageKey: string): Promise<JotDownSnapshot> {
@@ -36,8 +38,9 @@ export class LectureLibraryUseCases {
   }
 
   async changeLibrary(command: LibraryCommand, activeCaptureId: string | null) {
-    const today = new Date().toISOString().slice(0, 10);
-    const changes = await this.repo.editLibrary((records) => applyLibraryCommand(records, command, activeCaptureId, today));
+    const changes = await this.repo.editLibrary((records) =>
+      applyLibraryCommand(records, command, activeCaptureId, new Date(), this.createDeletionId),
+    );
     if (changes) this.repo.broadcastSync("library-changed");
     return changes;
   }

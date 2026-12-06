@@ -1,4 +1,4 @@
-import { parseTimeToSec } from "./captureSession.ts";
+import { parseTimeToSec } from "./timestamps.ts";
 import { createCapturedSlide } from "./capturedSlides.ts";
 import type { CaptionEvent, Lecture, Slide, Transcript } from "./lecture.ts";
 
