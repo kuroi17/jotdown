@@ -1,187 +1,386 @@
 # JotDown
 
-**A Local-First AI Lecture Note Taker Chrome Extension**
-
-JotDown is an AI-assisted Chrome extension designed for students attending online lectures on Google Meet. It automatically pairs presentation slides with live lecture transcripts, generating synchronized, slide-linked study notes entirely on the student's device without requiring a meeting bot or cloud subscriptions.
+**JotDown is a Chrome extension for taking lecture notes in Google Meet.** It captures slides and captions together, so you can go back to the right slide when reviewing a lecture. Add quick notes and bookmarks during class, then review the transcript, generate study notes on your device, or export your notes as Markdown or PDF.
 
 ---
 
-## 1. Problem Statement
+## Table of Contents
 
-Students attending virtual classes often struggle to divide attention between active listening, slide transitions, and note-taking. Existing meeting assistant tools typically require invasive third-party bots to join the call, send audio to remote servers, or lock features behind recurring subscriptions. 
-
-JotDown solves this by operating as a local-first browser extension:
-- No bot joins the meeting.
-- Captures live presentation slides and meeting captions directly within the browser tab.
-- Processes and stores all lecture content locally on the student's device.
-
----
-
-## 2. Key Capabilities
-
-### Chrome Extension (Manifest V3)
-- **Toolbar Action Popup:** Quick-access interface displaying active tab detection, subject suggestions, value badges (No Bot, On-Device, Free), slide counters, and capture controls.
-- **Session Permission Confirmation:** Enforces ethical capture reminders ensuring students confirm personal-study usage and provides a pre-formatted permission request notice to share with instructors.
-- **Onboarding and Privacy Review:** Double confirmation modal summarizing captured streams, non-captured streams (no microphone/camera recording), and local device boundaries.
-
-### In-Call Capture Overlay
-- **Draggable Floating Indicator:** Lightweight, unobtrusive in-call status pill indicating active/paused state, slide count, and elapsed duration. Students can drag and reposition the pill anywhere on the screen during a lecture.
-- **In-Call Actions:** Quick pause/resume toggling, single-click slide bookmarking with instant feedback toast, and safe stop controls.
-- **Confirmation Guardrails:** Stop and review confirmation dialog preventing accidental session terminations and confirming data retention.
-
-### Adaptive Visual Capture Engine
-- **Presentation Mode:** Detects active presentation `<video>` streams in Google Meet using a 32×32 grayscale luminance differential engine (>12% delta with 3.0s dwell filter) to cleanly capture PowerPoint, Google Slides, and screen-shares.
-- **Discussion Mode:** When no presentation is shared (oral lectures, camera grids, consultations), captures the active meeting stage for Slide 1 and automatically creates clean 5-minute discussion chapters to prevent monolithic unorganized notes and eliminate webcam flicker spam.
-
-### Hybrid Speech-to-Text & In-Call Transcription
-- **Real-Time Meet Caption Scraping:** Captures live captions directly from the DOM with 0% CPU/GPU overhead during the call, including complete speaker name extraction and avatar photo/initials attribution.
-- **Local Audio Fallback:** Seamlessly switches to an on-device `Whisper-Tiny` model in an MV3 Offscreen Document if Google Meet live captions are disabled.
-- **Taglish & Tech Normalizer:** Pre-cleans spoken transcripts in `polishWorker.ts`, automatically mapping phonetically garbled speech (e.g. *upper Tower* $\rightarrow$ `AppBar`, *opposel* $\rightarrow$ `proposal`, *platter* $\rightarrow$ `Flutter`, `Scaffold`, `BottomNavigationBar`, `SDG`) before local AI polishing.
-
-### Lecture Review Dashboard
-- **Slide Carousel & Timeline:** Interactive slide viewer mapping each lecture slide to its corresponding timestamp and discussion segment.
-- **Slide-Linked Content Tabs:** Seamless switching between AI-polished lecture notes, raw verbatim transcripts (with speaker badges and avatars), and personal student notes.
-- **Rich Editor Controls:** Inline formatting toolbar (bold, italic, underline, highlight, lists) and local editing with change persistence.
-- **Reading Appearance Customizer:** Dedicated typography and accessibility controls including font family, size, line height, contrast mode, and paper tint.
-- **Student Library & Search:** Searchable repository of past lectures with keyword filtering, tag management, and local backup/restore capabilities.
-- **Multi-Format Export:** Clean export to Markdown (`.md`) and formatted PDF with preserved slide snapshots and speaker-labeled raw transcripts.
+1. [Development and Installation](#1-development-and-installation)
+2. [How to Use JotDown](#2-how-to-use-jotdown)
+3. [What JotDown Does](#3-what-jotdown-does)
+4. [Technology Stack](#4-technology-stack)
+5. [Architecture Overview](#5-architecture-overview)
+6. [Dependencies](#6-dependencies)
+7. [Commands and Testing](#7-commands-and-testing)
+8. [Troubleshooting](#8-troubleshooting)
+9. [Privacy and Internet Use](#9-privacy-and-internet-use)
+10. [Project Structure](#10-project-structure)
+11. [Academic Context](#11-academic-context)
 
 ---
 
-## 3. Technology Stack
+## 1. Development and Installation
+
+### Prerequisites
+
+- **Google Chrome**, latest version (check at `chrome://settings/help`). Edge or Brave may also work because they are based on Chromium, but only Chrome is tested.
+- **Node.js 22.12 or newer** (20.19+ also works). Get the LTS version at <https://nodejs.org>. Check with `node -v`.
+- **npm**, which comes with Node.js. Check with `npm -v`.
+- **Git**, to clone the project. Check with `git --version`.
+- **Git LFS**, because images and other large files are stored with Git LFS. Install it from <https://git-lfs.com>, then check with `git lfs version`. Without it, the images download as small text files instead of real images. If you already cloned without it, run `git lfs pull` inside the project folder.
+- **Optional:** [mise](https://mise.jdx.dev). Run `mise install` in the project folder to get the Node version pinned in `.mise.toml` (Node 22).
+
+### Setup
+
+**Step 1 — Install and build** (run in a terminal):
+
+```bash
+git lfs install
+git clone https://github.com/kuroi17/jotdown.git
+cd jotdown
+npm install
+npm run build
+```
+
+This installs all [dependencies](#6-dependencies) and creates the **`dist/`** folder. `dist/` is the extension, and it is not saved in Git, so you always build it yourself.
+
+**Step 2 — Load it in Chrome:**
+
+1. Open Chrome and go to `chrome://extensions`.
+2. Turn on **Developer mode** (switch in the top-right corner).
+3. Click **Load unpacked** (top-left).
+4. Choose the **`dist`** folder inside the project (not the main `jotdown` folder).
+5. Click the puzzle icon in the toolbar and **pin** JotDown so its icon is always visible.
+
+**After you change the code:** run `npm run build`, click **reload (↻)** on JotDown in `chrome://extensions`, then refresh your Meet tab.
+
+**To work on the dashboard design only:** run `npm run dev` and open <http://localhost:8443>. Changes show right away, but capture does not work there.
+
+---
+
+## 2. How to Use JotDown
+
+### Quick Start
+
+1. **Capture:** join your class on Google Meet, click the JotDown icon, add a lecture title, confirm permission, and click **Start Capture**.
+2. **Save & Review:** click **End Capture**, then **Save & Review**. The lecture opens in **My Library**.
+3. **Export:** open the lecture and choose **Export as Markdown** or **Export as PDF**.
+
+The steps below explain each part in more detail.
+
+### Before the lecture
+
+1. Join your class on **Google Meet** (`meet.google.com`) in Chrome.
+2. Start capture in one of two ways:
+   - Click the **JotDown icon** in the toolbar, or
+   - Click **Set Up Capture** on the "Capture this lecture with JotDown?" prompt that appears in the Meet tab.
+3. The first time, read the privacy summary (**Captured / Not Captured / Processed Locally**) and click **Continue**.
+4. Type a lecture title in **Subject** (for example, "Data Analysis – Week 5").
+5. Choose whether **Whisper Audio Backup** is on. Leave it on if you are not sure — it uses audio from the Meet tab to check the transcript on your device.
+6. Click **Review Permission**.
+7. Tick **"The instructor has allowed capture for personal study."** If you need to ask your teacher, click **Copy notice** to copy a ready-made message.
+8. Click **Start Capture**.
+
+> **Important:** Only capture a class when your instructor allows it.
+
+### During the lecture
+
+A small JotDown bar appears in the Meet tab. You can drag it anywhere on the screen.
+
+https://github.com/user-attachments/assets/557021ce-4aa5-485f-b5a5-70be17b29391
+
+| Button | What it does |
+|---|---|
+| **Live Preview** | Shows the slides captured so far. |
+| **Notes** | Adds a quick note to the current slide. |
+| **Bookmark** | Marks an important moment on the current slide. |
+| **Hide / Show Meet Captions** | Hides the caption box on your screen. JotDown keeps reading captions in the background. |
+| **Pause / Resume** | Stops and restarts capturing. |
+| **End Capture** | Finishes the lecture. |
+
+The bar also shows the number of slides, the number of words, and how long you have been capturing.
+
+You can also click the JotDown toolbar icon at any time to see the capture status, open the **Dashboard**, or click **End Capture**.
+
+### After the lecture
+
+1. Click **End Capture**.
+2. Choose one:
+   - **Save & Review** — saves the lecture and opens it in the dashboard.
+   - **Keep Capturing** — goes back to the lecture.
+   - **Discard Capture** — deletes this capture for good.
+3. The lecture opens in the dashboard, and the local AI starts polishing the notes automatically. (The first time, the AI model downloads — see [AI models](#ai-models-downloaded-by-the-extension-not-by-npm).)
+4. Look through each slide using the tabs:
+   - **Raw Transcript** — exactly what was said, with speaker names.
+   - **AI Polished** — clean study notes. You can edit and format them.
+   - **Notes & Bookmarks** — your quick notes and bookmarks for that slide.
+   - **Listen Mode** — reads the notes or transcript aloud.
+5. To run the AI again, use **Re-polish with Local AI** (this slide) or **Polish all slides** (whole lecture).
+
+### The dashboard
+
+Open it any time from the toolbar popup with the **Dashboard** button.
+
+| Page | What you can do |
+|---|---|
+| **My Library** | See all saved lectures, organize them into folders, and search. |
+| **Notes & Bookmarks** | See every note and bookmark you made, across all lectures. |
+| **Shared Space** | Send a lecture to a classmate, or receive one. |
+| **Settings** | Change how notes look, set default capture options, pick the AI model, export, back up, restore, or delete data. |
+
+**Export a lecture:** open the lecture and choose **Export as Markdown** or **Export as PDF**.
+
+**Back up your data:** go to **Settings → Storage & Backup** and click **Create Backup**. This downloads a `jotdown-backup.json` file. To load it again, click **Restore Backup**. Restoring **replaces** everything currently in JotDown.
+
+> Your lectures are saved inside Chrome. If you remove the extension, they are deleted too — make a backup first.
+
+**Share with a classmate (Shared Space):**
+
+https://github.com/user-attachments/assets/c2ab7882-e257-4035-8ac1-ac43797c0286
+
+First, pair with your classmate once using each other's pairing code (for example `JOT-5308`). Use **Pair another** to add more classmates.
+
+**To ask for a lecture:**
+1. Open **Shared Space → Request a Lecture**.
+2. Pick the classmate and the lecture, add a short message if you want, and click **Send request**.
+3. The request shows as **Pending** under **My Requests**.
+
+**When a classmate asks you:**
+1. Open **Shared Space → Send a Lecture** and select their pending request.
+2. Choose what to share: **Lecture + raw transcript only** (keeps your personal and AI notes private), or **Full lecture**.
+3. Click **Send lecture**, or **Decline request**.
+
+The lecture is saved in the requester's **My Library** automatically, and the request moves to **Approved**. Both computers must be online with JotDown open while the lecture is sent.
+
+---
+
+## 3. What JotDown Does
+
+| Feature | What it means for you |
+|---|---|
+| **Slide capture** | Detects slide changes and saves a new image when the slide settles. If nobody is presenting, it captures the meeting screen and splits the talk into 5-minute parts. |
+| **Transcript** | Uses Google Meet's live captions as the primary transcript source, including who is speaking. JotDown turns captions on for you and turns them back off when you finish. |
+| **Whisper Audio Backup** | Optional Whisper audio backup uses audio from the Meet tab to check the transcript on your device. |
+| **Slide-linked notes** | Every slide is paired with what was said while it was on screen. |
+| **In-call bar** | Pause, **Bookmark**, add **Notes**, open **Live Preview**, and **End Capture** without leaving Meet. You can drag the bar anywhere. |
+| **AI-polished notes** | A small AI model on your device turns the transcript into study notes. The original transcript is always kept. |
+| **My Library** | All saved lectures, with folders and search. |
+| **Notes & Bookmarks** | Every quick note and bookmark you made, across all lectures. |
+| **Export** | Save any lecture as **Markdown (.md)** or **PDF**. |
+| **Listen Mode** | Have your notes or transcript read aloud. |
+| **Shared Space** | Send selected lecture material to a paired classmate. |
+| **Storage & Backup** | Download all your data as a backup file and restore it later. |
+
+---
+
+## 4. Technology Stack
 
 | Layer | Technology |
 |---|---|
 | Browser Extension | Chrome Extension Manifest V3 |
-| Web Application | React 19, TypeScript |
-| Build Tool | Vite 8 with Multi-Page Rollup Bundling |
-| Styling | Tailwind CSS v4, Custom Design Tokens |
-| Icons | Lucide React |
-| DOM Encapsulation | Shadow DOM for Host-Page Isolation |
-| Storage | Browser Local Storage / IndexedDB |
+| Web Application | React 19, TypeScript 5 |
+| Build Tool | Vite 8 (multi-page build: dashboard, popup, offscreen page) |
+| Styling | Tailwind CSS 4, custom design tokens |
+| Icons | Lucide React, Radix Icons |
+| On-Device AI | Transformers.js (`@huggingface/transformers`) with ONNX Runtime Web — WebGPU, with WASM fallback |
+| Speech to Text | Google Meet live captions (primary); optional Whisper audio backup using `whisper-base`, with `whisper-tiny` as fallback |
+| Note Polishing | Qwen2.5-0.5B-Instruct (default) or SmolLM2-360M-Instruct |
+| Peer-to-Peer Sharing | PeerJS (WebRTC) |
+| In-Page UI | Shadow DOM (keeps JotDown's styles separate from Google Meet) |
+| Storage | IndexedDB (`jotdown-db`) |
+| Testing | Node.js `assert` (core tests), Playwright (browser tests) |
+| Architecture | Hexagonal Architecture (Ports and Adapters) |
+| Code Formatting | oxfmt |
 
 ---
 
-## 4. Architecture Overview
+## 5. Architecture Overview
+
+JotDown uses **Hexagonal Architecture (Ports and Adapters)**. The TypeScript core defines the rules for lecture capture, annotations, library management, backups, and sharing. React and Chrome message handlers invoke application use cases. Adapters connect those use cases to IndexedDB, Chrome APIs, local AI workers, browser export, and PeerJS.
+
+| Location | Responsibility |
+|---|---|
+| `src/core/domain/` | Domain models and rules |
+| `src/core/usecases/` | Application workflows |
+| `src/core/ports/` | Interfaces for external services and storage |
+| `src/adapters/driven/` | Browser, storage, AI, and peer-transfer implementations |
+| `src/composition/` | Wiring between use cases and adapters |
+| `public/background.js` and `public/background/capture-adapter.js` | Chrome message handling and live capture integration |
 
 ```mermaid
-flowchart TD
-    subgraph Live Meeting Tab (meet.google.com)
-        CS["Content Script (public/content.js)"]
-        MeetDOM["Google Meet DOM (Live Captions & Speakers)"]
-        MeetVid["Presentation &lt;video&gt; / Stage Canvas"]
-        Pill["Draggable In-Call Status Pill (Shadow DOM)"]
-        
-        MeetDOM -->|"Scrape Speaker & Text"| CS
-        MeetVid -->|"Luma Diff Engine & Adaptive Snapshot"| CS
-        CS -->|"Session Controls"| Pill
-    end
-
-    subgraph Chrome MV3 Background & Storage
-        BG["Service Worker (public/background.js)"]
-        Offscreen["Offscreen Document (Whisper STT Fallback)"]
-        IDB[("IndexedDB (jotdown-db)")]
-        
-        CS -->|"Runtime Messages (CAPTURE_SLIDE, CAPTION, BOOKMARK)"| BG
-        Offscreen -.->|"Audio Fallback Stream (When Captions Off)"| BG
-        BG -->|"Atomic Writes & Sync Broadcasts"| IDB
-    end
-
-    subgraph Post-Lecture Review Workspace
-        Dash["Review Dashboard (src/App.tsx)"]
-        Worker["Local AI Polisher Worker (src/ai/polishWorker.ts)"]
-        Normalizer["Phonetic & Tech Term Lexicon Normalizer"]
-        SLM["On-Device SLM (Qwen2.5-0.5B / SmolLM2-360M via WebGPU/WASM)"]
-
-        IDB <-->|"Hydrate Lecture & Persist Edits"| Dash
-        Dash -->|"Sampled Slide Transcripts"| Worker
-        Worker -->|"Pre-clean garbled speech"| Normalizer
-        Normalizer -->|"Context-Grounded Prompt"| SLM
-        SLM -->|"Clean Structured Markdown"| Dash
-        Dash -->|"Export Formatted PDF & Markdown"| ExportFile["PDF / MD File"]
-    end
+flowchart LR
+    UI["React UI and Chrome message handlers"] --> UC["Application use cases"]
+    UC --> Domain["Domain rules"]
+    UC --> Ports["Core ports"]
+    Adapters["Infrastructure adapters"] -->|Implement| Ports
 ```
+For example, when Chrome receives a caption, the service worker calls `CaptureCaptionUseCase`. The use case checks the capture state, updates the lecture, and saves it through a port. The dashboard receives the update after the save succeeds.
 
-JotDown consists of four integrated layers:
-
-1. **Toolbar Popup (`popup.html` / `src/popup/`):** React-based entry point for configuring subject metadata, ethical capture consent, and initiating capture.
-2. **In-Call Content Script (`public/content.js`):** Injected into active meeting tabs via isolated Shadow DOM. Features the adaptive slide change engine and real-time caption scraper with speaker attribution.
-3. **Background Service Worker & Offscreen STT (`public/background.js`, `src/offscreen/`):** Central coordinator persisting session data to IndexedDB and running local audio Whisper STT fallback when live captions are disabled.
-4. **Review Dashboard & Local AI Engine (`index.html` / `src/App.tsx`, `src/ai/`):** Comprehensive standalone workspace for reviewing, editing, searching, and polishing synchronized lecture notes using quantized on-device language models.
+Run the architecture checks and use-case tests with `npm run test:hexagonal`. To verify folder changes, Undo, and backup restore in Chromium, run `npm run build` followed by `npm run test:e2e -- --library`.
 
 ---
 
-## 5. Development and Installation
+## 6. Dependencies
 
-### Prerequisites
-- Node.js (version 20 or higher recommended)
-- npm
-- Google Chrome (or any Chromium-based browser)
+All of these are installed for you by `npm install`. You do not need to install them one by one. Versions below are the ones locked in `package-lock.json`.
 
-### Setup Instructions
+> Tip: `npm ci` installs the exact versions from `package-lock.json`. Use it if you want everyone on the team to have the same setup.
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/kuroi17/JotDown.git
-   cd JotDown
-   ```
+### App dependencies (used by the extension)
 
-2. **Install dependencies:**
-   ```bash
-   npm install
-   ```
+| Package | Version | What it does |
+|---|---|---|
+| `react`, `react-dom` | 19.x | Builds the popup and the dashboard screens. |
+| `@huggingface/transformers` | 4.3.x | Runs the AI models in the browser: Whisper (speech to text) and Qwen / SmolLM (note polishing). It also brings in `onnxruntime-web`, the engine that runs the models. |
+| `peerjs` | 1.5.x | Connects two computers directly for **Shared Space**. |
+| `lucide-react` | 1.x | Icons. |
+| `@radix-ui/react-icons` | 1.3.x | Extra icons. |
 
-3. **Start the local development server:**
-   ```bash
-   npm run dev
-   ```
-   Open `http://localhost:8443` in your browser to inspect the standalone review dashboard.
+### Developer dependencies (used only to build and test)
 
-4. **Build the Chrome Extension:**
-   ```bash
-   npm run build
-   ```
-   The production-ready extension assets and web dashboard will be compiled into the `dist/` directory.
+| Package | Version | What it does |
+|---|---|---|
+| `vite` | 8.x | Builds the extension into the `dist/` folder and runs the dev server. |
+| `@vitejs/plugin-react` | 6.x | Lets Vite handle React code. |
+| `tailwindcss`, `@tailwindcss/vite` | 4.x | Styling. |
+| `typescript` | 5.x | Type checking for the `.ts` / `.tsx` files. |
+| `@types/node`, `@types/react`, `@types/react-dom` | — | Type information for TypeScript. |
+| `playwright-core` | 1.65.x | Controls a test browser for the end-to-end tests. |
+| `oxfmt` | 0.76.x | Code formatter (`npm run format`). |
 
-### Loading the Extension in Google Chrome
+### AI models (downloaded by the extension, not by npm)
 
-1. Open Google Chrome and navigate to `chrome://extensions/`.
-2. Enable **Developer mode** using the toggle switch in the upper right corner.
-3. Click the **Load unpacked** button in the top left.
-4. Select the `dist` folder located inside the project directory.
-5. The JotDown icon will appear in your Chrome toolbar. Pin it for quick access during lectures.
+These are **not** part of `npm install`. The extension downloads them from Hugging Face the **first time** they are needed, then keeps them saved in Chrome so later runs work offline.
+
+| Model | Used for | When it downloads |
+|---|---|---|
+| `onnx-community/Qwen2.5-0.5B-Instruct` (default) | Polishing notes | First time the AI polishes a lecture |
+| `HuggingFaceTB/SmolLM2-360M-Instruct` (optional) | Polishing notes (lighter) | Only if you pick it in **Settings** |
+| `onnx-community/whisper-base` (falls back to `whisper-tiny`) | Turning tab audio into text | First time Whisper Audio Backup is used |
+
+Each model is a few hundred MB, so the first download can take a few minutes. A newer graphics card makes the AI faster; without one, JotDown still works, just slower.
 
 ---
 
-## 6. Project Structure
+## 7. Commands and Testing
+
+| Command | What it does |
+|---|---|
+| `npm install` | Installs all dependencies. |
+| `npm run build` | Builds the extension into `dist/`. |
+| `npm run dev` | Previews the dashboard at <http://localhost:8443>. |
+| `npm run preview` | Serves the built `dist/` folder at <http://localhost:8443>. |
+| `npm run format` | Formats the code with oxfmt. |
+| `npm test` | Runs 13 core tests in a few seconds (no browser needed). |
+| `npm run test:e2e` | Runs a full lecture capture in a real browser (about 25 seconds, no login). |
+| `npm run test:live` | Runs the same check on a real Google Meet call (needs a Google sign-in). |
+| `npm run test:hexagonal` | Runs the architecture checks and use-case tests. |
+| `npm run test:e2e -- --library` | Checks folder changes, Undo, and backup restore in Chromium (run `npm run build` first). |
+| `npm run test:all` | Builds, then runs `npm test` and `npm run test:e2e`. |
+
+**To check that the project works, run:**
+
+```bash
+npm run test:all
+```
+
+- **`npm test`** checks the core logic: the caption-quality filter, slide-change detection, the build output, the AI note cleanup, and the Shared Space wiring.
+- **`npm run test:e2e`** loads the built extension in Chromium and opens a fake Google Meet page with slides, captions, and several speakers. It starts a capture, clicks **Save & Review**, and confirms that the slides and transcript reach the dashboard with no duplicates and no errors.
+- The first `test:e2e` run downloads a test browser (about 150 MB). If it fails to download, run `npx playwright-core install chromium`.
+
+---
+
+## 8. Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `npm run build` or `npm run dev` fails right away | Your Node version is too old. Run `node -v` and update to 22.12 or newer. |
+| Chrome says **"Manifest file is missing or unreadable"** | You picked the wrong folder. Choose the `dist` folder, and make sure you ran `npm run build`. |
+| Popup says **"Waiting for Google Meet"** | Open the Meet call tab and click the JotDown icon **from that tab**. |
+| **Start Capture** is greyed out | Tick the permission box first, and make sure you are on a Meet tab. |
+| No transcript is appearing | Leave Whisper Audio Backup on. If Meet captions are off or blocked, JotDown uses the tab's audio instead. |
+| **"Open JotDown from the recorded Meet tab to connect audio"** | Go back to the Meet tab you are capturing, then click the JotDown icon and **Retry tab audio**. |
+| My code changes don't show | Run `npm run build`, click reload on `chrome://extensions`, then refresh the Meet tab. |
+| `npm run dev` says port 8443 is in use | Another program is using that port. Close it (or the other dev server) and try again. |
+| AI polishing is very slow | Your computer's graphics card may not support the fast AI mode, so JotDown uses a slower mode. Try the smaller **SmolLM2-360M** model in Settings. |
+| AI polishing fails the first time | The model needs the internet to download once. Check your connection, then click **Re-polish with Local AI**. |
+| I reloaded the extension from a different folder and my lectures are gone | Chrome treats it as a new extension with empty storage. Load the original folder again, or restore from a backup. |
+| Shared Space won't connect | Both people must be online with the JotDown dashboard open, and paired with each other's pairing code. |
+
+---
+
+## 9. Privacy and Internet Use
+
+Lectures are stored on your device. Shared Space lets you send selected lecture material to a classmate.
+
+**Stays on your computer:**
+- Slides, transcripts, notes, bookmarks, and AI-polished notes (saved inside Chrome).
+- AI processing — the models run in your browser, not on a server.
+- JotDown does **not** record your microphone or camera.
+
+**Needs the internet:**
+- Downloading the AI models the first time (from Hugging Face).
+- **Shared Space** — it uses the free PeerJS server and Google's STUN server to find your classmate's computer. The lecture itself is then sent directly between the two computers. Classmates you are connected with can see previews of your lectures.
+
+**Permissions JotDown asks Chrome for** (from `public/manifest.json`):
+
+| Permission | Why |
+|---|---|
+| `storage`, `unlimitedStorage` | Save lectures and slide images on your computer. |
+| `tabs`, `activeTab`, `scripting` | Find the Meet tab and add the in-call bar. |
+| `tabCapture`, `offscreen` | Listen to the tab's audio for Whisper Audio Backup. |
+| Access to all sites | Lets the in-call bar and dashboard pages load. Capture itself only runs on Google Meet. |
+
+---
+
+## 10. Project Structure
 
 ```
-JotDown/
-├── dist/                      # Compiled production extension build
-├── docs/                      # PRD, HCI guidelines, and project specifications
-├── public/
-│   ├── background.js          # Manifest V3 service worker
-│   ├── content.js             # In-call draggable pill and modal overlay
-│   ├── manifest.json          # Chrome extension manifest
-│   ├── favicon.png
-│   └── icons/                 # Extension toolbar icons (16px, 48px, 128px)
+jotdown/
+├── public/                     # Copied into dist/ as-is
+│   ├── manifest.json           # Chrome extension settings and permissions
+│   ├── background.js           # Background service worker
+│   ├── background/             # Worker helpers (capture adapter, captions, offscreen audio, Whisper)
+│   ├── content.js              # In-call bar and capture logic in the Meet tab
+│   ├── content/                # Caption reader, slide math, Meet prompt, styles
+│   ├── db.js                   # IndexedDB helper
+│   ├── icons/                  # Toolbar icons (16, 48, 128 px)
+│   └── jot/                    # Mascot images
 ├── src/
-│   ├── popup/                 # Toolbar action popup React components
-│   │   ├── Popup.tsx
-│   │   └── main.tsx
-│   ├── App.tsx                # Lecture review dashboard application
-│   ├── data.ts                # Lecture dataset and mock state
-│   ├── index.css              # Global styles and design system variables
-│   └── main.tsx               # Dashboard root entry point
-├── index.html                 # Dashboard web application HTML
-├── popup.html                 # Extension toolbar popup HTML
-├── package.json
-├── tsconfig.json
-└── vite.config.ts             # Multi-page build configuration
+│   ├── popup/                  # Toolbar popup (React)
+│   ├── offscreen/              # Offscreen page for tab audio
+│   ├── core/
+│   │   ├── domain/             # Domain models and rules
+│   │   ├── usecases/           # Application workflows
+│   │   └── ports/              # Interfaces for external services and storage
+│   ├── adapters/
+│   │   └── driven/             # Browser, storage, AI, and peer-transfer implementations
+│   ├── composition/            # Wiring between use cases and adapters
+│   ├── ai/                     # Whisper and note-polishing workers
+│   ├── db/                     # Database code for the dashboard
+│   ├── p2p/                    # Shared Space (PeerJS)
+│   ├── pages/                  # Dashboard pages (Library, Review, Settings…)
+│   ├── components/             # Shared UI parts
+│   ├── App.tsx                 # Dashboard app
+│   ├── data.ts                 # Shared lecture types and default settings
+│   └── main.tsx                # Dashboard entry point
+├── scripts/
+│   ├── test-core.mjs           # Quick tests (npm test)
+│   └── e2e-meet-workflow.mjs   # Browser tests (npm run test:e2e / test:live)
+├── index.html                  # Dashboard page
+├── popup.html                  # Popup page
+├── offscreen.html              # Offscreen audio page
+├── vite.config.ts              # Build settings
+├── package.json                # Dependencies and commands
+├── .mise.toml                  # Pins Node 22 (optional)
+└── dist/                       # Built extension (created by npm run build, not in Git)
 ```
+
+Files in `public/` are copied into `dist/` as they are (Vite does not process them). Everything in `src/` is built by Vite.
 
 ---
 
-## 7. License and Academic Context
+## 11. Academic Context
 
-Developed for academic demonstration and research purposes under the Human-Computer Interaction (HCI) and Web Systems curriculum. All captured data remains strictly on the student device.
+JotDown was developed for academic use in the Human-Computer Interaction (HCI) and Web Systems courses.
