@@ -1,4 +1,4 @@
-import { parseTimeToSec } from "./captureSession.ts";
+import { parseTimeToSec } from "./timestamps.ts";
 import { getSlideQuickNotes, type Lecture, type Slide } from "./lecture.ts";
 
 export type CapturedSlide = {

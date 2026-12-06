@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Lecture, LibraryFolder } from "../data";
 import {
   createSharedSpaceSession,
@@ -30,6 +30,9 @@ import BackButton from "./BackButton";
 import { ConfirmationDialog } from "./DeleteConfirmation";
 import MyLectureRequests from "./MyLectureRequests";
 import type { Toast } from "./feedback";
+import { Card } from "./sharedSpace/Card";
+import { ReceiveLecture } from "./sharedSpace/ReceiveLecture";
+import { inset, muted, panel, primary, row, secondary, stack, tint, transferPage } from "./sharedSpace/styles";
 
 type RequestConfirmation =
   | { kind: "decline"; request: IncomingLectureRequest }
@@ -47,17 +50,6 @@ type Props = {
 const incomingRequestPageSize = 5;
 const defaultMessage = "I missed part of today's lecture. Could you share it?";
 
-const panel = "rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 lg:p-7";
-const tint = "bg-[color-mix(in_srgb,var(--violet)_7%,var(--surface))]";
-const inset = panel + " " + tint;
-const muted = "text-sm leading-relaxed text-[var(--muted)]";
-const row = "flex flex-wrap items-center justify-between gap-2";
-const stack = "flex flex-col gap-4";
-const transferPage = "mt-4 grid w-full gap-4 md:grid-cols-2";
-const secondary =
-  "min-h-12 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-5 py-2.5 text-sm font-semibold hover:border-[var(--violet)] disabled:opacity-50";
-const primary =
-  "min-h-12 rounded-lg bg-[var(--violet)] px-6 py-2.5 text-sm font-semibold text-white shadow-md hover:bg-[var(--violet-dark)] disabled:opacity-50";
 const link = "text-xs font-semibold text-[var(--violet)] hover:underline disabled:opacity-50";
 const field =
   "mt-2 block min-h-12 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-base text-[var(--navy)]";
@@ -80,28 +72,6 @@ function formatShortTime(ts: number): string {
   if (diffSec < 60) return "Just now";
   if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
   return new Date(ts).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-}
-
-function Card({
-  title,
-  extra,
-  children,
-  className = "",
-}: {
-  title: string;
-  extra?: ReactNode;
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <section className={panel + " " + className}>
-      <header className={row + " mb-3"}>
-        <h3 className="text-xl font-bold">{title}</h3>
-        {extra}
-      </header>
-      {children}
-    </section>
-  );
 }
 
 export default function SharedSpace({
@@ -1010,105 +980,21 @@ export default function SharedSpace({
           </aside>
         </div>
       ) : mode === "receive" ? (
-        <div className={transferPage}>
-          <Card title="Receive a Lecture">
-            <form className="space-y-4" onSubmit={handleReceiverPasscodeSubmit}>
-              <div className="grid gap-3">
-                <label className="block font-semibold">
-                  Six-digit passcode
-                  <input
-                    type="text"
-                    placeholder="123456"
-                    inputMode="numeric"
-                    maxLength={6}
-                    disabled={receiverCodeBusy || Boolean(receivePreview)}
-                    className="mt-2 block min-h-20 w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-4 text-center font-mono text-3xl tracking-[0.25em] text-[var(--navy)]"
-                    value={receiverCodeInput}
-                    onChange={(e) => {
-                      setReceiverCodeInput(e.target.value.replace(/\D/g, ""));
-                      setReceiverCodeFeedback("");
-                    }}
-                  />
-                </label>
-                <button
-                  type="submit"
-                  disabled={
-                    receiverCodeBusy ||
-                    receiverCodeInput.length !== 6 ||
-                    Boolean(receivePreview) ||
-                    connStatus !== "ready"
-                  }
-                  className={primary + " w-full"}
-                >
-                  {receiverCodeBusy ? "Loading lecture…" : "Check passcode"}
-                </button>
-              </div>
-              {receiverCodeFeedback && (
-                <p role="alert" className="text-sm text-red-600">
-                  {receiverCodeFeedback}
-                </p>
-              )}
-              <p className={muted}>
-                Keep JotDown open on both devices while the lecture transfers.
-              </p>
-            </form>
-          </Card>
-
-          <Card title="Lecture details">
-            {receivePreview ? (
-              <div className={stack}>
-                <div>
-                  <h4 className="break-words text-xl font-bold">{receivePreview.lecture.title}</h4>
-                  <p className={muted}>
-                    From {receivePreview.fromName} · {receivePreview.lecture.slides.length}{" "}
-                    {receivePreview.lecture.slides.length === 1 ? "slide" : "slides"}
-                  </p>
-                </div>
-                <div>
-                  <h4 className="font-semibold">Included materials</h4>
-                  <ul className="mt-2 grid gap-2 sm:grid-cols-2 md:grid-cols-1 xl:grid-cols-2">
-                    {receivePreview.includedItems.map((item) => (
-                      <li key={item} className="rounded-lg border border-[var(--line)] px-4 py-3">
-                        {item}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-                {receivePreview.note && <p className={muted}>{receivePreview.note}</p>}
-                <div>
-                  <button
-                    type="button"
-                    className={primary + " w-full"}
-                    onClick={saveReceivePreview}
-                  >
-                    Save to My Library
-                  </button>
-                </div>
-              </div>
-            ) : receiveReceipt ? (
-              <div className={stack}>
-                <p role="status" className={muted}>
-                  {receiveReceipt.lecture.title} was saved to My Library.
-                </p>
-                <div>
-                  <button
-                    type="button"
-                    className={secondary}
-                    onClick={() => onOpenLecture(receiveReceipt.lecture.id)}
-                  >
-                    Open lecture
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <p role="status" className={muted + " " + tint + " rounded-xl px-4 py-5"}>
-                {receiverCodeBusy
-                  ? "Waiting for the lecture from the sender."
-                  : "Enter a passcode to see what the sender shared."}
-              </p>
-            )}
-          </Card>
-        </div>
+        <ReceiveLecture
+          code={receiverCodeInput}
+          ready={connStatus === "ready"}
+          busy={receiverCodeBusy}
+          feedback={receiverCodeFeedback}
+          preview={receivePreview}
+          receipt={receiveReceipt}
+          onCodeChange={(code) => {
+            setReceiverCodeInput(code.replace(/\D/g, ""));
+            setReceiverCodeFeedback("");
+          }}
+          onSubmit={handleReceiverPasscodeSubmit}
+          onSave={saveReceivePreview}
+          onOpenLecture={onOpenLecture}
+        />
       ) : (
         <div className={transferPage + " items-start lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]"}>
           <Card title="Request a Lecture">

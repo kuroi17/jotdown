@@ -41,7 +41,7 @@ export function createJotDownContainer(overrides: Partial<JotDownPorts> = {}): J
   const captureSettings = overrides.captureSettings ?? new ChromeCaptureSettingsAdapter();
 
   return {
-    library: new LectureLibraryUseCases(lectureRepository, captureSettings),
+    library: new LectureLibraryUseCases(lectureRepository, captureSettings, () => crypto.randomUUID()),
     polish: new PolishLectureUseCases(aiPolisher, lectureRepository),
     audio: new VerifyAudioUseCases(audioTranscriber, lectureRepository, whisperComparison),
     exporting: new ExportLectureUseCases(exporter, lectureRepository),

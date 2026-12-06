@@ -25,6 +25,7 @@ import {
 import type { Bookmark as BookmarkType, Lecture, LibraryFolder } from "../data";
 import { jotdownApp } from "../composition/container";
 import type { LibraryChanges, LibraryCommand } from "../core/domain/libraryOrganization";
+import { lectureDeletionToast } from "../presentation/lectureDeletionToast";
 import {
   AddLecturesModal,
   FolderCard,
@@ -332,16 +333,10 @@ export function LibraryPage({
   };
 
   const confirmDeleteLectures = async () => {
-    const changes = await onCommand({ kind: "set-deleted", lectureIds: [...actionIds], deleted: true, deleteAudio: true });
-    if (!changes?.undo) return;
-    const { undo } = changes;
+    const changes = await onCommand({ kind: "delete-lectures", lectureIds: [...actionIds] });
+    if (!changes?.deletion) return;
     const count = changes.lectures?.length ?? 0;
-    toast({
-      tone: "success",
-      message: count === 1 ? "Lecture deleted." : `${count} lectures deleted.`,
-      action: "Undo",
-      onAction: () => { void onCommand(undo); },
-    });
+    toast(lectureDeletionToast(count === 1 ? "Lecture deleted." : `${count} lectures deleted.`, changes.deletion, onCommand));
   };
 
   const exportLectureMarkdown = (lecture: Lecture) => {

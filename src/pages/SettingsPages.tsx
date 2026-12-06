@@ -51,6 +51,7 @@ import {
   type LocalAiModelId,
 } from "../data";
 import { jotdownApp } from "../composition/container";
+import { lectureDeletionToast } from "../presentation/lectureDeletionToast";
 
 const MOTION_PREFERENCE_KEY = "jotdown-reduce-motion";
 
@@ -211,21 +212,11 @@ export function SettingsPage({
   }
 
   async function deleteRecordings(recordings: Lecture[], all: boolean) {
-    const changes = await onCommand({ kind: "set-deleted", lectureIds: recordings.map(({ id }) => id), deleted: true });
-    if (!changes?.undo) return;
-    const { undo } = changes;
+    const changes = await onCommand({ kind: "delete-lectures", lectureIds: recordings.map(({ id }) => id) });
+    if (!changes?.deletion) return;
     setSelected([]);
     closeDialog();
-    if (all) {
-      toast({ tone: "success", message: "Library cleared." });
-    } else {
-      toast({
-        tone: "success",
-        message: "Selected lectures deleted.",
-        action: "Undo",
-        onAction: () => { void onCommand(undo); },
-      });
-    }
+    toast(lectureDeletionToast(all ? "Library cleared." : "Selected lectures deleted.", changes.deletion, onCommand));
   }
 
   return (

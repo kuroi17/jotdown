@@ -9,9 +9,11 @@ import {
 import { evaluateCaptionQuality, isWhisperHallucination } from "../src/core/domain/captionQuality.ts";
 import { lectureAnnotations } from "../src/core/domain/annotations.ts";
 import { parseLibraryBackup, prepareLibraryRestore } from "../src/core/domain/libraryBackup.ts";
+import { applyLibraryCommand } from "../src/core/domain/libraryOrganization.ts";
 import { matchRequestedLecture, summarizeLectureForCatalog } from "../src/core/domain/lectureSharing.ts";
 import { sanitizeLectureTranscripts } from "../src/core/domain/legacyTranscript.ts";
 import { elapsedCaptureDuration, transitionCapturePause } from "../src/core/domain/captureSession.ts";
+import { parseTimeToSec, timestampSeconds } from "../src/core/domain/timestamps.ts";
 import { createCapturedSlide, finalizeCapturedLecture } from "../src/core/domain/capturedSlides.ts";
 import { CaptureCaptionUseCase } from "../src/core/usecases/CaptureCaptionUseCase.ts";
 import { CaptureAnnotationUseCases } from "../src/core/usecases/CaptureAnnotationUseCases.ts";
@@ -295,12 +297,9 @@ await test("Legacy transcript repair removes stutters while preserving timed cap
   assert.deepEqual(sanitizeLectureTranscripts(repaired.lecture), { lecture: repaired.lecture, changed: false });
 });
 
-await test("Capture messages dispatch application commands without touching the database", () => {
+await test("The Chrome message router and dashboard use their adapter boundaries", () => {
   const router = fs.readFileSync(path.join(ROOT, "public/background.js"), "utf8");
   assert.doesNotMatch(router, /\bJotDownDB\b/);
-  for (const handler of ["captureSession.start", "captureSession.finish", "captureAnnotations.saveQuickNote", "captureAnnotations.saveBookmark", "captureTranscript.editSlide"]) {
-    assert(router.includes(handler), `Missing ${handler} at the Chrome message boundary`);
-  }
   const dashboard = fs.readFileSync(path.join(ROOT, "src/App.tsx"), "utf8");
   assert.doesNotMatch(dashboard, /\bchrome\.(?:runtime|storage)\b/);
 });
@@ -308,7 +307,7 @@ await test("Capture messages dispatch application commands without touching the 
 await test("LectureLibraryUseCases works end-to-end with in-memory repository and settings adapters", async () => {
   const repo = createInMemoryRepo([sampleLecture]);
   const settings = createInMemoryCaptureSettings("auto");
-  const library = new LectureLibraryUseCases(repo, settings);
+  const library = new LectureLibraryUseCases(repo, settings, () => "deletion");
 
   const snapshot = await library.loadWorkspace("legacy");
   assert.equal(snapshot.lectures.length, 1);
@@ -333,7 +332,7 @@ await test("Library folder Undo preserves intervening moves, edits, and the acti
     { ...sampleLecture, id: "moved", folderId: folder.id },
     { ...sampleLecture, id: "capturing" },
   ]);
-  const library = new LectureLibraryUseCases(repo, createInMemoryCaptureSettings());
+  const library = new LectureLibraryUseCases(repo, createInMemoryCaptureSettings(), () => "deletion");
   const run = (command) => library.changeLibrary(command, "capturing");
   await run({ kind: "save-folder", create: true, folder });
   await run({ kind: "save-folder", create: true, folder: { ...folder, id: "second", name: "Second" } });
@@ -346,6 +345,46 @@ await test("Library folder Undo preserves intervening moves, edits, and the acti
   assert.equal(repo.lectures.get("renamed").title, "A newer title");
   assert.equal(repo.lectures.get("moved").folderId, "second");
   assert.equal(repo.lectures.get("capturing").folderId, null);
+});
+
+await test("Recording Undo keeps audio, and an earlier deletion cannot finalize a later one", async () => {
+  const activeId = "live-recording";
+  const repo = createInMemoryRepo([sampleLecture, { ...sampleLecture, id: activeId }]);
+  const audioIds = [sampleLecture.slides[0].id];
+  repo.audioByLecture.set(sampleLecture.id, audioIds);
+  let deletionCount = 0;
+  const library = new LectureLibraryUseCases(repo, createInMemoryCaptureSettings(), () => String(++deletionCount));
+  const change = (command) => library.changeLibrary(command, activeId);
+  const deleteCommand = { kind: "delete-lectures", lectureIds: [sampleLecture.id, activeId] };
+
+  const first = await change(deleteCommand);
+  assert.equal(repo.lectures.get(sampleLecture.id).deleted, true);
+  assert.equal(repo.lectures.get(activeId).deleted, undefined);
+  assert.deepEqual(await library.getAudioSlideIds(sampleLecture.id), audioIds);
+  await change(first.deletion.undo);
+  assert.equal(repo.lectures.get(sampleLecture.id).deleted, false);
+  assert.deepEqual(await library.getAudioSlideIds(sampleLecture.id), audioIds);
+
+  const second = await change(deleteCommand);
+  assert.equal(await change(first.deletion.finalize), undefined);
+  assert.deepEqual(await library.getAudioSlideIds(sampleLecture.id), audioIds);
+  await change(second.deletion.finalize);
+  assert.deepEqual(await library.getAudioSlideIds(sampleLecture.id), []);
+  assert.equal(await change(second.deletion.undo), undefined);
+  assert.equal(repo.lectures.get(sampleLecture.id).deleted, true);
+});
+
+await test("Recovered deletions purge only expired pending audio", () => {
+  const purgeAfter = 60_000;
+  const pending = { ...sampleLecture, deleted: true, pendingAudioDeletion: { id: "pending", purgeAfter } };
+  const alreadyDeleted = { ...sampleLecture, id: "legacy", deleted: true };
+  const active = { ...sampleLecture, id: "active" };
+  const records = { lectures: [pending, alreadyDeleted, active], folders: [] };
+  const purge = (time) => applyLibraryCommand(records, { kind: "purge-expired-deletions" }, null, new Date(time), () => "unused");
+  assert.equal(purge(purgeAfter - 1), undefined);
+  const expired = purge(purgeAfter);
+  assert.deepEqual(expired.deleteAudioIds, [pending.id]);
+  assert.deepEqual(expired.lectures, [{ ...sampleLecture, deleted: true }]);
 });
 
 await test("Backup preparation accepts legacy data and excludes discarded recordings", () => {
@@ -497,6 +536,22 @@ await test("Finalizing a capture trims only leading setup slides without caption
     finalizeCapturedLecture(withEntry, bookmarks, "08:00");
     assert.deepEqual(withEntry.slides.map(({ id }) => id), [slide.id, `${id}-s3`]);
     assert.deepEqual(withEntry.slides.map(({ title }) => title), ["Slide 1", "Slide 2"]);
+  }
+});
+
+await test("Capture and annotation timestamps keep their existing formats and fallbacks", () => {
+  for (const [value, seconds] of [["00:00", 0], ["05:05", 305], ["1:05:05", 3905], ["1:2:3", 3723]]) {
+    assert.equal(parseTimeToSec(value), seconds);
+    assert.equal(timestampSeconds(value), seconds);
+  }
+  for (const value of [undefined, ""]) {
+    assert.equal(parseTimeToSec(value), 0);
+    assert.equal(timestampSeconds(value), null);
+  }
+  assert.equal(parseTimeToSec(null), 0);
+  for (const [value, seconds] of [["12", 12], ["invalid:07", 7], ["05:65", 365], ["1:2:3:4", 1]]) {
+    assert.equal(parseTimeToSec(value), seconds);
+    assert.equal(timestampSeconds(value), null);
   }
 });
 

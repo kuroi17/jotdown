@@ -1,5 +1,5 @@
-import { bookmarkAnnotationKey, timestampSeconds } from "./annotations.ts";
-import { parseTimeToSec } from "./captureSession.ts";
+import { bookmarkAnnotationKey } from "./annotations.ts";
+import { parseTimeToSec, timestampSeconds } from "./timestamps.ts";
 import {
   getSlideQuickNotes,
   type Bookmark,

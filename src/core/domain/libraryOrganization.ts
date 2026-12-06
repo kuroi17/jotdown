@@ -1,5 +1,9 @@
 import type { Lecture, LibraryFolder } from "./lecture.ts";
 
+type DeletionTarget = { lectureIds: string[]; deletionId: string };
+// Give Undo time to finish in another dashboard before recovering an interrupted deletion.
+const deletionRecoveryDelayMs = 60_000;
+
 export type LibraryCommand =
   | { kind: "save-folder"; folder: LibraryFolder; create: boolean }
   | { kind: "reorder-folder"; folderId: string }
@@ -7,7 +11,10 @@ export type LibraryCommand =
   | { kind: "restore-folder"; folder: LibraryFolder; lectureIds: string[] }
   | { kind: "rename-lecture"; lectureId: string; title: string }
   | { kind: "move-lectures"; lectureIds: string[]; folderId: string | null; from?: string | null }
-  | { kind: "set-deleted"; lectureIds: string[]; deleted: boolean; deleteAudio?: boolean };
+  | { kind: "delete-lectures"; lectureIds: string[] }
+  | ({ kind: "restore-deleted-lectures" } & DeletionTarget)
+  | ({ kind: "finalize-lecture-deletion" } & DeletionTarget)
+  | { kind: "purge-expired-deletions" };
 
 export type LibraryRecords = { lectures: Lecture[]; folders: LibraryFolder[] };
 
@@ -17,20 +24,36 @@ export type LibraryChanges = {
   deleteFolderId?: string;
   deleteAudioIds?: string[];
   undo?: LibraryCommand;
+  deletion?: { undo: LibraryCommand; finalize: LibraryCommand };
   movedToBeginning?: boolean;
 };
+
+function clearPendingDeletion(lecture: Lecture): Lecture {
+  const { pendingAudioDeletion: _, ...rest } = lecture;
+  return rest;
+}
+
+function finalizeDeletions(lectures: Lecture[]): LibraryChanges | undefined {
+  if (!lectures.length) return;
+  return {
+    lectures: lectures.map(clearPendingDeletion),
+    deleteAudioIds: lectures.map(({ id }) => id),
+  };
+}
 
 export function applyLibraryCommand(
   records: LibraryRecords,
   command: LibraryCommand,
   activeCaptureId: string | null,
-  today: string,
+  now: Date,
+  createDeletionId: () => string,
 ): LibraryChanges | undefined {
   const folders = records.folders;
   const lectures = records.lectures.filter(({ id }) => id !== activeCaptureId);
 
   switch (command.kind) {
     case "save-folder": {
+      const today = now.toISOString().slice(0, 10);
       const name = command.folder.name.trim();
       const existing = folders.find(({ id }) => id === command.folder.id);
       if (!name || command.create === Boolean(existing)) return;
@@ -87,16 +110,34 @@ export function applyLibraryCommand(
       };
       return { lectures: affected.map((lecture) => ({ ...lecture, folderId: command.folderId })), undo };
     }
-    case "set-deleted": {
+    case "delete-lectures": {
       const ids = new Set(command.lectureIds);
-      const affected = lectures.filter(({ id, deleted }) => ids.has(id) && Boolean(deleted) !== command.deleted);
+      const affected = lectures.filter(({ id, deleted }) => ids.has(id) && !deleted);
       if (!affected.length) return;
       const lectureIds = affected.map(({ id }) => id);
+      const deletionId = createDeletionId();
+      const pendingAudioDeletion = { id: deletionId, purgeAfter: now.getTime() + deletionRecoveryDelayMs };
       return {
-        lectures: affected.map((lecture) => ({ ...lecture, deleted: command.deleted })),
-        deleteAudioIds: command.deleted && command.deleteAudio ? lectureIds : undefined,
-        undo: { kind: "set-deleted", lectureIds, deleted: !command.deleted },
+        lectures: affected.map((lecture) => ({ ...lecture, deleted: true, pendingAudioDeletion })),
+        deletion: {
+          undo: { kind: "restore-deleted-lectures", lectureIds, deletionId },
+          finalize: { kind: "finalize-lecture-deletion", lectureIds, deletionId },
+        },
       };
     }
+    case "restore-deleted-lectures":
+    case "finalize-lecture-deletion": {
+      const ids = new Set(command.lectureIds);
+      const affected = lectures.filter(({ id, deleted, pendingAudioDeletion }) =>
+        ids.has(id) && deleted && pendingAudioDeletion?.id === command.deletionId,
+      );
+      if (command.kind === "finalize-lecture-deletion") return finalizeDeletions(affected);
+      if (!affected.length) return;
+      return { lectures: affected.map((lecture) => ({ ...clearPendingDeletion(lecture), deleted: false })) };
+    }
+    case "purge-expired-deletions":
+      return finalizeDeletions(lectures.filter(({ deleted, pendingAudioDeletion }) =>
+        deleted && pendingAudioDeletion && pendingAudioDeletion.purgeAfter <= now.getTime(),
+      ));
   }
 }

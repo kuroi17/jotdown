@@ -143,14 +143,6 @@ export function transitionCapturePause(
   };
 }
 
-export function parseTimeToSec(time?: string | null): number {
-  if (!time || typeof time !== "string") return 0;
-  const parts = time.split(":").map((part) => Number(part) || 0);
-  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
-  if (parts.length === 2) return parts[0] * 60 + parts[1];
-  return parts[0] || 0;
-}
-
 export function elapsedCaptureDuration(
   clock: CaptureClock,
   previousDuration: string,

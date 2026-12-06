@@ -27,6 +27,7 @@ export type Toast = {
   tone?: "success";
   action?: string;
   onAction?: () => void;
+  onDismiss?: () => void;
 };
 
 const dialogs = new WeakMap<Node, HTMLDialogElement>();
@@ -231,7 +232,8 @@ export function showToast(
     action.className = "toast-action";
     action.textContent = options.action;
     action.onclick = () => {
-      dismiss();
+      if (!removeToast()) return;
+      options.onClose?.();
       options.onAction?.();
     };
     toast.insertBefore(action, close);
@@ -244,16 +246,22 @@ export function showToast(
   toasts.set(root, dispose);
 
   function dispose() {
-    if (toasts.get(root) !== dispose) return;
+    if (removeToast()) options.onDismiss?.();
+  }
+
+  function removeToast() {
+    if (toasts.get(root) !== dispose) return false;
     toasts.delete(root);
     window.clearTimeout(timer);
     animation?.dispose();
     toast.remove();
+    return true;
   }
 
   function dismiss() {
-    dispose();
+    if (!removeToast()) return;
     options.onClose?.();
+    options.onDismiss?.();
   }
 
   return dispose;

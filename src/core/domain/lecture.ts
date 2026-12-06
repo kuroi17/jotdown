@@ -76,6 +76,7 @@ export type Lecture = {
   slides: Slide[];
   announcement?: string;
   deleted?: boolean;
+  pendingAudioDeletion?: { id: string; purgeAfter: number };
 };
 
 export type LibraryFolder = {

@@ -344,6 +344,20 @@ function App() {
     }
   };
 
+  const nextAudioPurge = lectures.reduce((next, { deleted, pendingAudioDeletion }) => {
+    return deleted && pendingAudioDeletion ? Math.min(next, pendingAudioDeletion.purgeAfter) : next;
+  }, Infinity);
+  useEffect(() => {
+    if (!Number.isFinite(nextAudioPurge)) return;
+    const timer = window.setTimeout(() => {
+      const activeId = isLiveCapturingRef.current ? liveLectureIdRef.current : null;
+      void jotdownApp.library.changeLibrary({ kind: "purge-expired-deletions" }, activeId)
+        .then((changes) => { if (changes) refreshTriggerRef.current?.(true); })
+        .catch(() => {});
+    }, Math.max(0, nextAudioPurge - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [nextAudioPurge]);
+
   useEffect(() => {
     if (!hydratedRef.current || appearance === lastSyncedAppearance.current) return;
     lastSyncedAppearance.current = appearance;

@@ -30,7 +30,8 @@ export function parseLibraryBackup(text: string): BackupPayload {
 }
 
 export function serializeLibraryBackup(snapshot: JotDownSnapshot, exportedAt: string): string {
-  return JSON.stringify({ ...snapshot, onboardingComplete: true, exportedAt }, null, 2);
+  const lectures = snapshot.lectures.map(({ pendingAudioDeletion: _, ...lecture }) => lecture);
+  return JSON.stringify({ ...snapshot, lectures, onboardingComplete: true, exportedAt }, null, 2);
 }
 
 export function normalizeAppearance(raw?: Partial<Appearance>): Appearance {
@@ -53,7 +54,7 @@ export function prepareLibraryRestore(
   const folders = data.folders ?? [];
   const folderIds = new Set(folders.map(({ id }) => id));
   const lectures = data.lectures.filter(({ id }) => !excludedLectureIds.has(id))
-    .map((lecture) => unfileMissingFolder(lecture, folderIds));
+    .map(({ pendingAudioDeletion: _, ...lecture }) => unfileMissingFolder(lecture, folderIds));
   const bookmarks = data.bookmarks.filter(({ lectureId }) => !excludedLectureIds.has(lectureId));
   const appearances = data.lectureAppearances ?? {};
   const lectureAppearances = Object.fromEntries(lectures.flatMap(({ id }) =>

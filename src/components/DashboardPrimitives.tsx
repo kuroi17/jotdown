@@ -27,7 +27,6 @@ import {
 import {
   defaultAppearance,
   type Appearance,
-  type Lecture,
   type Slide,
 } from "../data";
 

@@ -1,5 +1,6 @@
 import { getSlideAudio, saveSlideAudioBlob } from "../db/jotdownDb";
 import type { LocalAiModelId, WhisperMode } from "../core/domain/lecture";
+import type { RuntimeAction, RuntimeMessage, RuntimeResponse } from "../extension/messages";
 import { cancelLocalPolish, polishSlideLocally } from "../ai/localPolisher";
 import { transcribeSamplesLocally } from "../ai/localWhisper";
 import { cleanWhisperOutput, isWhisperHallucination } from "../core/domain/captionQuality";
@@ -43,7 +44,9 @@ let slideProcessQueue: PendingSlideJob[] = [];
 let isDrainingSlideQueue = false;
 let activeSlideJob: AbortController | null = null;
 
-declare const chrome: any;
+type TabAudioConstraints = MediaTrackConstraints & {
+  mandatory: { chromeMediaSource: "tab"; chromeMediaSourceId: string };
+};
 
 async function detectDevice(): Promise<"webgpu" | "wasm"> {
   if (detectedDevice) return detectedDevice;
@@ -63,10 +66,12 @@ async function detectDevice(): Promise<"webgpu" | "wasm"> {
   return "wasm";
 }
 
-function sendBg(payload: Record<string, unknown>): Promise<any> {
+function sendBg<Action extends RuntimeAction>(
+  payload: { action: Action } & RuntimeMessage<Action>,
+): Promise<RuntimeResponse<Action> | null> {
   return new Promise((resolve) => {
     try {
-      chrome.runtime.sendMessage(payload, (res: any) => {
+      chrome.runtime.sendMessage<Action>(payload, (res) => {
         if (chrome.runtime.lastError) {
           resolve(null);
           return;
@@ -179,10 +184,10 @@ async function drainSlideQueue() {
           try {
             const polished = await polishSlideLocally({
               modelId: activeAiModel,
-              slideNumber: applyRes.slideNumber || 1,
-              slideTitle: applyRes.slideTitle || "Slide",
-              lectureTitle: applyRes.lectureTitle || currentLectureTitle,
-              rawTranscript: applyRes.rawTranscript || text,
+              slideNumber: applyRes!.slideNumber || 1,
+              slideTitle: applyRes!.slideTitle || "Slide",
+              lectureTitle: applyRes!.lectureTitle || currentLectureTitle,
+              rawTranscript: applyRes!.rawTranscript || text,
             }, undefined, signal);
             signal.throwIfAborted();
             if (polished?.html) {
@@ -305,7 +310,7 @@ function startSlideRecorder(slideId: string | null) {
   }
 }
 
-function setCapturePauseState(lectureId: string, paused: boolean, epoch: number) {
+function setCapturePauseState(lectureId: string | null | undefined, paused: boolean, epoch: number) {
   if (!sessionAttached || currentLectureId !== lectureId || epoch < captureEpoch) return;
   if (epoch !== captureEpoch || paused) activeSlideJob?.abort();
   captureEpoch = epoch;
@@ -337,7 +342,7 @@ async function primeAudioStream(streamId: string, whisperMode: WhisperMode = "au
           chromeMediaSource: "tab",
           chromeMediaSourceId: streamId,
         },
-      } as any,
+      } as TabAudioConstraints,
       video: false,
     });
 
@@ -424,7 +429,7 @@ async function stopAudioCapture() {
 }
 
 chrome.runtime.onMessage.addListener(
-  (message: any, sender: any, sendResponse: (res?: any) => void) => {
+  (message, sender, sendResponse) => {
     if (message.action === "SET_CAPTURE_PAUSED" && message.paused === true &&
         sender.tab && message.captureEpoch === captureEpoch) {
       // Pause audio immediately while the background saves captions already received.
@@ -480,7 +485,7 @@ chrome.runtime.onMessage.addListener(
     }
 
     if (message.action === "OFFSCREEN_ENQUEUE_SAVED_SLIDE") {
-      (async () => {
+      (async (): Promise<RuntimeResponse<"OFFSCREEN_ENQUEUE_SAVED_SLIDE">> => {
         const { lectureId, slideId, durationSec, whisperMode, aiModel, lectureTitle } = message;
         if (!lectureId || !slideId) return { status: "ignored" };
         const rec = await getSlideAudio(slideId);

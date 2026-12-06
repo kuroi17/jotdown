@@ -3,6 +3,7 @@ import { Copy, Database, ExternalLink, FileText, MessageSquareText, Monitor, Pen
 import DeleteConfirmation, { ConfirmationDialog } from "../components/DeleteConfirmation";
 import JotMascot, { type JotMood } from "../components/JotMascot";
 import { useToast } from "../components/useToast";
+import type { CaptureStorage, ChromeTab, StorageChanges } from "../extension/chrome";
 import meetIcon from "./google-meet.png";
 
 const SUBJECT_PLACEHOLDER = "Enter lecture title…";
@@ -12,27 +13,14 @@ const NOTICE = "I’m capturing captions and shared slides with JotDown for pers
 
 type CaptureWhisperMode = "auto" | "off";
 
-type CaptureState = {
-  isCapturing?: boolean;
-  isPaused?: boolean;
-  capturingTabId?: number | null;
-  capturedMeetRoomCode?: string;
-  activeLectureId?: string | null;
-  slideCount?: number;
-  wordCount?: number;
-  subject?: string;
-  audioFallbackActive?: boolean;
-  whisperMode?: string;
-  captureWhisperMode?: string | null;
-  lastCompletedLectureId?: string | null;
-};
-
-const STATE_KEYS: (keyof CaptureState)[] = [
+const STATE_KEYS = [
   "isCapturing", "isPaused", "capturingTabId", "capturedMeetRoomCode", "activeLectureId",
   "slideCount", "wordCount", "subject", "audioFallbackActive", "whisperMode", "captureWhisperMode", "lastCompletedLectureId",
-];
+] as const satisfies readonly (keyof CaptureStorage)[];
 
-type ActiveTab = { id?: number; title?: string; url?: string };
+type CaptureState = Partial<Pick<CaptureStorage, typeof STATE_KEYS[number]>>;
+
+type ActiveTab = ChromeTab;
 type SubjectConflict = { title: string; source: "edit" | "start" };
 
 function getHostname(url?: string) {
@@ -84,9 +72,9 @@ export default function Popup() {
       setTab(updatedTab);
       if (changes.url !== undefined) setConsentChecked(false);
     };
-    const onStorageChange = (changes: Record<string, { newValue?: unknown }>, area: string) => {
+    const onStorageChange = (changes: StorageChanges, area: string) => {
       if (area !== "local") return;
-      const updated = Object.fromEntries(STATE_KEYS.filter((key) => key in changes).map((key) => [key, changes[key].newValue]));
+      const updated = Object.fromEntries(STATE_KEYS.filter((key) => key in changes).map((key) => [key, changes[key]!.newValue]));
       setState((previous) => ({ ...previous, ...updated }));
       if (changes.isCapturing || changes.activeLectureId) {
         setSubjectDraft(null);
@@ -124,7 +112,7 @@ export default function Popup() {
         if (getHostname(activeTab.url) === "meet.google.com") {
           chrome.tabs.sendMessage(activeTab.id, { action: "DISMISS_MEET_PROMPT" }).catch(() => {});
         }
-        const { failedCaptureTabId } = await chrome.storage.session.get("failedCaptureTabId").catch(() => ({}));
+        const { failedCaptureTabId } = await chrome.storage.session.get("failedCaptureTabId").catch((): { failedCaptureTabId?: number } => ({}));
         if (!disposed && failedCaptureTabId === activeTab.id) setError(CAPTURE_START_ERROR);
       }
     }).catch(() => {
