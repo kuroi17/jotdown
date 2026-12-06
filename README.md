@@ -1,4 +1,32 @@
-# JotDown
+<p align="center">
+<img src="public/logo.png" alt="JotDown mascot" width="160">
+</p>
+ 
+<h1 align="center">JotDown</h1>
+ 
+<p align="center">
+  <b>You Listen. Jot's Got It.</b>
+</p>
+
+<p align="center">
+   <i>JotDown turns your online lectures into organized, accessible study</i> <br>
+   <i>materials, so you can stay focused now and study better later.</i>
+</p>
+ 
+<p align="center">
+  <img src="https://img.shields.io/badge/version-1.0.0-7c3aed" alt="Version 1.0.0">
+  <img src="https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4?logo=googlechrome&logoColor=white" alt="Chrome Manifest V3">
+   <img src="https://img.shields.io/badge/npm-%E2%89%A5%2010-CB3837?logo=npm&logoColor=white" alt="npm 10 or newer">
+  <img src="https://img.shields.io/badge/node-%E2%89%A5%2022.12-339933?logo=nodedotjs&logoColor=white" alt="Node 22.12 or newer">
+</p>
+
+<p align="center">
+   <b>Asilo, Sofhia Aubrey M.</b><br>
+   <b>Ponce, Jyvhan Earl D.</b><br>
+   <b>Salem, Jillian Ayesa T.</b>
+</p>
+
+## JotDown
 
 **JotDown is a Chrome extension for taking lecture notes in Google Meet.** It captures slides and captions together, so you can go back to the right slide when reviewing a lecture. Add quick notes and bookmarks during class, then review the transcript, generate study notes on your device, or export your notes as Markdown or PDF.
 
