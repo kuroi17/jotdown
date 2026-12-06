@@ -2,8 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEv
 import { createPortal } from "react-dom";
 import AnnotationEditor from "../components/AnnotationEditor";
 import { Bookmark, Edit3, X } from "../components/Icons";
-import type { HighlightedPassage, Slide } from "../data";
-import type { AnnotationKind, HighlightSelection, SavedAnnotation } from "../lectureAnnotations";
+import type { HighlightedPassage, Slide } from "../core/domain/lecture";
+import type { AnnotationKind, HighlightSelection, SavedAnnotation } from "../core/domain/annotations";
 import { AnnotationPreviews, type AnnotationMenuHandler } from "./ReviewAnnotations";
 import { captureHighlight, containsPoint, highlightRanges, renderedPassages } from "./transcriptHighlights";
 

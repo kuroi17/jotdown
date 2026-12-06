@@ -1,5 +1,5 @@
-import type { Transcript } from "../data";
-import { timestampSeconds, type SavedAnnotation } from "../lectureAnnotations";
+import type { Transcript } from "../core/domain/lecture";
+import { timestampSeconds, type SavedAnnotation } from "../core/domain/annotations";
 
 export type TranscriptAnnotation = Pick<SavedAnnotation, "key" | "kind" | "text" | "timestamp" | "elapsedMs" | "createdAt" | "transcriptId">;
 

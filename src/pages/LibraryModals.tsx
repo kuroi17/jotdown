@@ -31,7 +31,7 @@ import {
   WandSparkles,
   X,
 } from "../components/Icons";
-import type { Lecture, LibraryFolder } from "../data";
+import type { Lecture, LibraryFolder } from "../core/domain/lecture";
 
 export const folderColors = [
   { name: "JotDown Violet", value: "#6247F5" },

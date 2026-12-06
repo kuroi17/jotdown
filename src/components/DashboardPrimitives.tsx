@@ -28,7 +28,7 @@ import {
   defaultAppearance,
   type Appearance,
   type Slide,
-} from "../data";
+} from "../core/domain/lecture";
 
 export type Page = "review" | "library" | "bookmarks" | "shared" | "settings";
 export type { Toast } from "./feedback";

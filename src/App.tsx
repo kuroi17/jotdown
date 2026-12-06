@@ -23,8 +23,8 @@ import {
   type LibraryFolder,
   type LocalAiModelId,
   type Slide,
-} from "./data";
-import type { AnnotationKind, HighlightSelection, SavedAnnotation } from "./lectureAnnotations";
+} from "./core/domain/lecture";
+import type { AnnotationKind, HighlightSelection, SavedAnnotation } from "./core/domain/annotations";
 import { LibraryPage } from "./pages/LibraryPage";
 import { ReviewPage, type ReviewTarget, type SlideEdits } from "./pages/ReviewPage";
 import { NotesBookmarksPage, savedNotesAndBookmarks } from "./pages/NotesBookmarksPage";

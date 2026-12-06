@@ -31,8 +31,8 @@ import {
   Sparkles,
   WandSparkles,
 } from "../components/Icons";
-import { defaultAppearance, type Appearance, type Bookmark as BookmarkType, type ExportMode, type Lecture, type LocalAiModelId, type Slide } from "../data";
-import { annotationReviewTarget, lectureAnnotations, type AnnotationKind, type HighlightSelection, type SavedAnnotation } from "../lectureAnnotations";
+import { defaultAppearance, type Appearance, type Bookmark as BookmarkType, type ExportMode, type Lecture, type LocalAiModelId, type Slide } from "../core/domain/lecture";
+import { annotationReviewTarget, lectureAnnotations, type AnnotationKind, type HighlightSelection, type SavedAnnotation } from "../core/domain/annotations";
 import { jotdownApp } from "../composition/container";
 import { AppearanceDrawer, EditableNote, StudyNotesEditor } from "./ReviewWidgets";
 import { SavedLectureAnnotations, type AnnotationMenuHandler } from "./ReviewAnnotations";

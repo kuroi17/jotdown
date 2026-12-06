@@ -4,11 +4,14 @@ import {
   subjects,
   type Appearance,
   type Bookmark,
+  type JotDownSnapshot,
   type Lecture,
   type LibraryFolder,
+  type LocalAiModelId,
   type QuickNote,
   type Slide,
-} from "../data";
+  type WhisperMode,
+} from "../core/domain/lecture";
 import { normalizeWhisperMode } from "../core/domain/captureAudio";
 import { editCapturedQuickNote } from "../core/domain/captureAnnotations";
 import { sanitizeLectureTranscripts } from "../core/domain/legacyTranscript";
@@ -18,7 +21,6 @@ import {
   unfileMissingFolder,
   type BackupPayload,
 } from "../core/domain/libraryBackup";
-import type { JotDownSnapshot, LocalAiModelId, WhisperMode } from "../core/domain/lecture";
 import type { LibraryChanges, LibraryRecords } from "../core/domain/libraryOrganization";
 
 export const DB_NAME = "jotdown-db";

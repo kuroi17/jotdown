@@ -22,7 +22,7 @@ import {
   Trash2,
   X,
 } from "../components/Icons";
-import type { Bookmark as BookmarkType, Lecture, LibraryFolder } from "../data";
+import type { Bookmark as BookmarkType, Lecture, LibraryFolder } from "../core/domain/lecture";
 import { jotdownApp } from "../composition/container";
 import type { LibraryChanges, LibraryCommand } from "../core/domain/libraryOrganization";
 import { lectureDeletionToast } from "../presentation/lectureDeletionToast";

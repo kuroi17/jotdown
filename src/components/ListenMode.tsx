@@ -1,9 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Settings, Play, Pause, Mic, Volume2 } from "lucide-react";
 import { jotdownApp } from "../composition/container";
-import { isPlaceholderPolished } from "../core/domain/lecture";
-import type { Lecture, Slide } from "../data";
-import { timestampSeconds } from "../lectureAnnotations";
+import { isPlaceholderPolished, type Lecture, type Slide } from "../core/domain/lecture";
+import { timestampSeconds } from "../core/domain/annotations";
 import { decodeSlideRecording, playSlideRecording } from "./listenAudio";
 import "./listen-mode.css";
 

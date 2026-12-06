@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
-import type { HighlightedPassage, Slide } from "../data";
-import type { AnnotationKind, HighlightSelection } from "../lectureAnnotations";
+import type { HighlightedPassage, Slide } from "../core/domain/lecture";
+import type { AnnotationKind, HighlightSelection } from "../core/domain/annotations";
 import { ReviewTranscript } from "./ReviewTranscript";
 import type { TranscriptAnnotation } from "./transcriptTiming";
 import layoutStyles from "./transcript-layout.css?inline";

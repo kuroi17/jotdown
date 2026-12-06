@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { Button, Modal } from "./DashboardPrimitives";
-import type { AnnotationKind } from "../lectureAnnotations";
+import type { AnnotationKind } from "../core/domain/annotations";
 
 export default function AnnotationEditor({
   kind,

@@ -1,7 +1,7 @@
 import { useId, type MouseEventHandler, type ReactNode } from "react";
 import { Badge, Button, cx, highlight, SlideArtwork } from "./DashboardPrimitives";
 import { ArrowRight, Clock3, FileText } from "./Icons";
-import { subjects, type Lecture, type Slide } from "../data";
+import { subjects, type Lecture, type Slide } from "../core/domain/lecture";
 
 export function SearchResultCard({
   kind,

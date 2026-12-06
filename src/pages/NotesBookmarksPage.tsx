@@ -8,8 +8,8 @@ import {
 import { AnnotationTrashButton, showAnnotationActions } from "../components/AnnotationActions";
 import { SearchResultCard } from "../components/SearchResultCard";
 import { FileText, Folder, FolderOpen, Search, X } from "../components/Icons";
-import type { Bookmark as BookmarkType, Lecture, LibraryFolder, Slide } from "../data";
-import { annotationLabel, annotationReviewTarget, lectureAnnotations, timestampSeconds, type AnnotationKind, type SavedAnnotation } from "../lectureAnnotations";
+import type { Bookmark as BookmarkType, Lecture, LibraryFolder, Slide } from "../core/domain/lecture";
+import { annotationLabel, annotationReviewTarget, lectureAnnotations, timestampSeconds, type AnnotationKind, type SavedAnnotation } from "../core/domain/annotations";
 import type { ReviewTarget } from "./ReviewPage";
 
 type SavedItem = {

@@ -7,7 +7,7 @@ import {
   type Lecture,
   type LocalAiModelId,
   type Slide,
-} from "../data";
+} from "../core/domain/lecture";
 
 type Mode = "slide" | "lecture" | "whisper" | "auto";
 type Job = {

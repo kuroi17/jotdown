@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import { getSpeakerColor, getSpeakerInitials } from "../presentation/speakerAppearance";
-import type { Transcript } from "../data";
+import type { Transcript } from "../core/domain/lecture";
 import { AnnotationPreviews, type AnnotationMenuHandler } from "./ReviewAnnotations";
 import { transcriptBreaks, type TranscriptAnnotation } from "./transcriptTiming";
 import "./transcript-layout.css";

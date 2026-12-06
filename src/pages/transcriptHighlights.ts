@@ -1,5 +1,5 @@
-import type { HighlightedPassage, Slide, Transcript } from "../data";
-import type { HighlightSelection } from "../lectureAnnotations";
+import type { HighlightedPassage, Slide, Transcript } from "../core/domain/lecture";
+import type { HighlightSelection } from "../core/domain/annotations";
 
 type Surface = HighlightedPassage["surface"];
 type PassagePart = HighlightedPassage["parts"][number];

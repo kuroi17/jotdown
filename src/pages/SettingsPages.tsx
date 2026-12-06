@@ -49,7 +49,7 @@ import {
   type Lecture,
   type LibraryFolder,
   type LocalAiModelId,
-} from "../data";
+} from "../core/domain/lecture";
 import { jotdownApp } from "../composition/container";
 import { lectureDeletionToast } from "../presentation/lectureDeletionToast";
 

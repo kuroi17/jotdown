@@ -1,5 +1,5 @@
 import { AnnotationTrashButton, showAnnotationActions } from "../components/AnnotationActions";
-import { annotationLabel, type AnnotationKind, type SavedAnnotation } from "../lectureAnnotations";
+import { annotationLabel, type AnnotationKind, type SavedAnnotation } from "../core/domain/annotations";
 import type { TranscriptAnnotation } from "./transcriptTiming";
 
 export type AnnotationMenuHandler = (

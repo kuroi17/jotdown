@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Lecture, LibraryFolder } from "../data";
 import {
   createSharedSpaceSession,
   loadHistory,
@@ -11,7 +10,7 @@ import {
   saveRequests,
   type SharedHistoryEntry,
 } from "../composition/sharedSpace";
-import type { ShareScope } from "../core/domain/lecture";
+import type { Lecture, LibraryFolder, ShareScope } from "../core/domain/lecture";
 import {
   estimateLectureShareSize,
   getLectureShareItems,

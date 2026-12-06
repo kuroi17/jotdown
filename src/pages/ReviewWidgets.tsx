@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { ChevronDown, RotateCcw, Trash2, X } from "../components/Icons";
 import { appearanceStyle, Button, ControlGroup, CustomSelect, PersonalNotesToolbar, presets } from "../components/DashboardPrimitives";
 import { showAnnotationActions } from "../components/AnnotationActions";
-import type { Appearance, Lecture, Slide } from "../data";
+import type { Appearance, Lecture, Slide } from "../core/domain/lecture";
 
 export function EditableNote({
   syncKey,
