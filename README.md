@@ -165,7 +165,9 @@ Open it any time from the toolbar popup with the **Dashboard** button.
 
 **Share with a classmate (Shared Space):**
 
-https://github.com/user-attachments/assets/e276e97c-5386-4529-a0af-4614a83e7146
+<p align="center">
+  <img width="640" height="360" alt="JotDown Shared Space" src="https://github.com/user-attachments/assets/04528b1c-7ee1-4449-8f2f-49b4b0dcb297">
+</p>
 
 First, pair with your classmate once using each other's pairing code (for example `JOT-5308`). Use **Pair another** to add more classmates.
 
