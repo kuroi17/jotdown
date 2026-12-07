@@ -40,7 +40,8 @@
 8. [Troubleshooting](#8-troubleshooting)
 9. [Privacy and Internet Use](#9-privacy-and-internet-use)
 10. [Project Structure](#10-project-structure)
-11. [Academic Context](#11-academic-context)
+11. [Known Limitations and Future Improvements](#11-known-limitations-and-future-improvements)
+12. [Academic Context](#12-academic-context)
 
 ---
 
@@ -397,10 +398,10 @@ jotdown/
 │   ├── pages/                  # Dashboard pages (Library, Review, Settings…)
 │   ├── components/             # Shared UI parts
 │   ├── App.tsx                 # Dashboard app
-│   ├── data.ts                 # Shared lecture types and default settings
 │   └── main.tsx                # Dashboard entry point
 ├── scripts/
-│   ├── test-core.mjs           # Quick tests (npm test)
+│   ├── test-core.mjs           # Core verification tests (npm test)
+│   ├── test-hexagonal.mjs      # Hexagonal architecture checks (npm run test:hexagonal)
 │   └── e2e-meet-workflow.mjs   # Browser tests (npm run test:e2e / test:live)
 ├── index.html                  # Dashboard page
 ├── popup.html                  # Popup page
@@ -415,6 +416,22 @@ Files in `public/` are copied into `dist/` as they are (Vite does not process th
 
 ---
 
-## 11. Academic Context
+## 11. Known Limitations and Future Improvements
+
+### Known Limitations
+
+- **On-device AI accuracy with noisy or Taglish captions:** JotDown runs lightweight local models (`Qwen2.5-0.5B-Instruct` / `SmolLM2-360M-Instruct`) in the browser for privacy and zero server cost. When live captions mishear technical terms or mixed English–Tagalog (Taglish) speech, AI-polished notes can occasionally include generic phrasing or inaccurate details. JotDown always preserves the original **Raw Transcript** alongside **AI Polished** notes, and notes remain editable.
+- **First-run download and local storage:** AI and Whisper models download on first use and are cached locally in Chrome alongside slide images and recorded audio, which can use several hundred MB to ~1 GB of browser storage. Devices without WebGPU support fall back to slower WASM processing.
+- **Shared Space availability:** Peer-to-peer transfers require both the sender and receiver to remain online with JotDown open until the transfer finishes.
+
+### Future Improvements
+
+- **Stronger, more efficient local models:** Adopt higher-accuracy quantized WebGPU models as browser support matures to reduce hallucinations while keeping processing on-device.
+- **More accurate Taglish speech-to-text:** Improve recognition of code-switched English/Filipino lectures and technical vocabulary so downstream notes stay grounded.
+- **Lower local storage usage:** Add stronger slide compression and configurable audio cleanup to keep browser storage lighter across full semesters.
+
+---
+
+## 12. Academic Context
 
 JotDown was developed for academic use in the Human-Computer Interaction (HCI) and Web Systems courses.
