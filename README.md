@@ -58,6 +58,18 @@
 
 ### Setup
 
+#### Option A — Quick Install (Pre-built Extension, No Build Required)
+
+If you just want to use JotDown in Chrome without cloning the repository or installing Node.js:
+
+1. Download **`JotDown-v1.0.0-chrome-extension.zip`** from the [latest GitHub Release](https://github.com/kuroi17/jotdown/releases/latest).
+2. Extract the `.zip` file to a permanent folder on your computer.
+3. Open Chrome and go to `chrome://extensions`.
+4. Turn on **Developer mode** (top-right), click **Load unpacked** (top-left), and select the extracted folder (the one containing `manifest.json`).
+5. Click the puzzle icon in the toolbar and **pin** JotDown so its icon is always visible.
+
+#### Option B — Build from Source
+
 **Step 1 — Install and build** (run in a terminal):
 
 ```bash
